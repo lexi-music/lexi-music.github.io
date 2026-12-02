@@ -20,8 +20,10 @@
     .primary-transport svg, #prevBtn svg, #nextBtn svg { display:block; }
     .now-playing-close { display:none; position:absolute; z-index:3; top:calc(env(safe-area-inset-top) + 8px); left:12px; width:42px; height:42px; padding:0; border:0; border-radius:50%; background:transparent; color:#f3f3f4; align-items:center; justify-content:center; }
     .now-playing-close svg { display:block; width:28px; height:28px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
-    body.now-playing-expanded { overflow:hidden; touch-action:auto; }
-    .player.expanded { z-index:200; top:0; bottom:0; height:100dvh; min-height:0; padding:calc(env(safe-area-inset-top) + 50px) 22px calc(env(safe-area-inset-bottom) + 14px); overflow:hidden; overscroll-behavior:contain; background:#0b0b0c; border-top:0; backdrop-filter:none; -webkit-backdrop-filter:none; display:grid; grid-template-rows:minmax(0,1fr) 30px 24px 82px; align-items:stretch; }
+    html.now-playing-expanded { overflow:hidden; overscroll-behavior:none; }
+    body.now-playing-expanded { position:fixed; inset:0; padding:0; overflow:hidden; touch-action:auto; }
+    body.now-playing-expanded #app { display:none; }
+    .player.expanded { position:fixed; z-index:200; inset:0; height:auto; min-height:0; padding:calc(env(safe-area-inset-top) + 50px) 22px calc(env(safe-area-inset-bottom) + 14px); overflow:hidden; overscroll-behavior:contain; background:#0b0b0c; border-top:0; backdrop-filter:none; -webkit-backdrop-filter:none; display:grid; grid-template-rows:minmax(0,1fr) 30px 24px 82px; align-items:stretch; }
     .player.expanded .now-playing-close { display:flex; }
     .now-playing-go { display:none; position:absolute; z-index:3; top:calc(env(safe-area-inset-top) + 8px); right:12px; min-height:42px; padding:0 12px; border:1px solid var(--border); border-radius:8px; background:#0b0b0c; color:var(--text); font-size:13px; }
     .player.expanded .now-playing-go { display:block; }
@@ -88,8 +90,24 @@
   const playIconObserver = playBtn ? new MutationObserver(() => requestAnimationFrame(syncPlayIcon)) : null;
   playIconObserver?.observe(playBtn, { childList:true, characterData:true, subtree:true });
 
-  function openFullscreen() { if (player.classList.contains('hidden') || player.classList.contains('expanded')) return; player.classList.add('expanded'); document.body.classList.add('now-playing-expanded'); }
-  function closeFullscreen() { if (!player.classList.contains('expanded')) return; player.classList.remove('expanded'); document.body.classList.remove('now-playing-expanded'); }
+  let returnScrollY = 0;
+  function openFullscreen() {
+    if (player.classList.contains('hidden') || player.classList.contains('expanded')) return;
+    returnScrollY = window.scrollY;
+    window.scrollTo(0, 0);
+    document.documentElement.classList.add('now-playing-expanded');
+    document.body.classList.add('now-playing-expanded');
+    player.classList.add('expanded');
+  }
+  function closeFullscreen() {
+    if (!player.classList.contains('expanded')) return;
+    player.classList.remove('expanded');
+    document.body.classList.remove('now-playing-expanded');
+    document.documentElement.classList.remove('now-playing-expanded');
+    const chrome = document.getElementById('libraryChrome');
+    if (chrome) document.documentElement.style.setProperty('--chrome-height', chrome.getBoundingClientRect().height + 'px');
+    window.scrollTo(0, returnScrollY);
+  }
   playerMain.addEventListener('click', event => { if (player.classList.contains('expanded')) return; if (event.target.closest('button,input,a,[role="button"]')) return; openFullscreen(); });
   goButton.addEventListener('click', () => {
     const row = window.LexiMusic?.findCurrentTrackRow?.() || document.querySelector('.track-row.playing');

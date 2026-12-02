@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
-const {chromium} = require('playwright');
+const {chromium,webkit} = require('playwright');
 
 const [before, after, output] = process.argv.slice(2);
 assert(before && after && output, 'Usage: ui-visual.cjs BEFORE_DIST AFTER_DIST OUTPUT');
@@ -194,14 +194,57 @@ async function capture(browser,site,version,isAfter){
   assert.deepEqual(errors,[]);assert.deepEqual(dialogs,[]);
  }finally{await context.close()}
 }
+async function fullscreenScrolled(browser,site,label,layoutOnly=false) {
+ const {context,page,errors,dialogs}=await setup(browser,site);
+ try {
+  // Linux WebKit timed out starting synthetic WAV media in the initial run.
+  // Exercise its real fullscreen DOM and handlers independently of media decoding.
+  // Chromium retains the end-to-end live native-audio assertions.
+  if(layoutOnly){
+   await page.evaluate(()=>{
+    document.querySelector('.track-row[data-id="fixture-08"]').classList.add('playing');
+    document.querySelector('#nowTitle').textContent='Open water';
+    const meta=document.querySelector('#nowMeta');meta.textContent='Fixture Artist';meta.classList.remove('hidden');
+    document.querySelector('#player').classList.remove('hidden');
+   });
+   await page.waitForSelector('#player:not(.hidden)');
+  }else await showPlaying(page);
+  await scrollList(page,100000);
+  const saved=await page.evaluate(()=>window.scrollY);
+  assert(saved>400, label+' must start with a deeply scrolled document');
+  await page.locator('#nowTitle').click();
+  await page.waitForSelector('#player.expanded');
+  const bounds=()=>page.evaluate(()=>{
+   const p=document.querySelector('#player'),b=p.getBoundingClientRect(),art=document.querySelector('#nowArtworkWrap').getBoundingClientRect(),close=document.querySelector('#nowPlayingCloseBtnV3').getBoundingClientRect(),controls=document.querySelector('.player-controls').getBoundingClientRect();
+   return {x:b.x,y:b.y,w:b.width,h:b.height,bottom:b.bottom,artTop:art.top,artBottom:art.bottom,closeTop:close.top,controlsBottom:controls.bottom,scroll:window.scrollY,app:getComputedStyle(document.querySelector('#app')).display,docHeight:document.documentElement.scrollHeight,viewport:window.innerHeight,audio:document.querySelectorAll('audio').length,paused:document.querySelector('#audio').paused};
+  });
+  const check=async()=>{const b=await bounds();assert(Math.abs(b.x)<=1&&Math.abs(b.y)<=1&&Math.abs(b.w-390)<=1&&Math.abs(b.bottom-844)<=1,label+' fullscreen bounds '+JSON.stringify(b));assert.equal(b.app,'none');assert.equal(b.scroll,0);assert(b.docHeight<=b.viewport+1);assert(b.artTop>=47&&b.artBottom<b.controlsBottom&&b.closeTop>=47&&b.controlsBottom<=810);assert.equal(b.audio,1);assert.equal(b.paused,layoutOnly);};
+  await check();
+  await page.evaluate(()=>window.scrollTo(0,99999));
+  await page.waitForTimeout(100);await check();
+  await screenshot(page,label+'-fullscreen-from-bottom');
+  await page.locator('#nowPlayingCloseBtnV3').click();
+  await page.waitForFunction(y=>Math.abs(window.scrollY-y)<=2,saved);
+  assert(await page.locator('#app').isVisible());
+  await screenshot(page,label+'-restored-list-position');
+  await page.locator('#nowTitle').click();await check();
+  await page.locator('#goToCurrentSongBtn').click();
+  await page.waitForFunction(()=>{const r=document.querySelector('.track-row.playing')?.getBoundingClientRect(),h=document.querySelector('#libraryChrome').getBoundingClientRect(),p=document.querySelector('#player').getBoundingClientRect();return r&&r.top>=h.bottom-1&&r.bottom<=p.top+1&&!document.body.classList.contains('now-playing-expanded')});
+  assert.deepEqual(errors,[]);assert.deepEqual(dialogs,[]);
+  console.log('PASS: '+label+' fullscreen from scrolled list, viewport coverage, scroll lock, close restoration, go-to-current and '+(layoutOnly?'single audio element (layout fixture only; native WAV playback not established)':'ongoing single native audio'));
+ }finally{await context.close()}
+}
 (async()=>{
  const sites=await Promise.all([server(before),server(after)]),browser=await chromium.launch({headless:true});
  try{
-  await capture(browser,sites[0],'before-v1.16',false);
-  await capture(browser,sites[1],'after-v1.17',true);
+  await capture(browser,sites[0],'before-v1.17',false);
+  await capture(browser,sites[1],'after-v1.18',true);
+  await fullscreenScrolled(browser,sites[1],'chromium-v1.18');
+  const wk=await webkit.launch({headless:true});
+  try{await fullscreenScrolled(wk,sites[1],'webkit-v1.18',true)}finally{await wk.close()}
   const pngs=fs.readdirSync(output).filter(f=>f.endsWith('.png'));
-  assert.equal(pngs.length,14);
+  assert.equal(pngs.length,18);
   for(const name of pngs){const png=fs.readFileSync(path.join(output,name));assert.equal(png.readUInt32BE(16),390);assert.equal(png.readUInt32BE(20),844)}
-  console.log('PASS: 14 actual-browser screenshots at 390x844; original typography and controls, sticky header on document scroll, last song above safe-area or fixed player, no duplicate bottom padding; prior UI, playlist and manual order regressions');
+  console.log('PASS: 18 actual-browser screenshots at 390x844; original typography and controls, sticky header on document scroll, last song above safe-area or fixed player, no duplicate bottom padding; prior UI, playlist and manual order regressions');
  }finally{await browser.close();await Promise.all(sites.map(s=>s.close()))}
 })().catch(e=>{console.error(e);process.exitCode=1});
