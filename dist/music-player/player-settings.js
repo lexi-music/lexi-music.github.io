@@ -85,7 +85,7 @@
     style.textContent = `
       #settingsDialog.settings-clean {
         width: min(390px, calc(100% - 28px));
-        max-height: calc(100dvh - 56px);
+        max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
         padding: 16px;
       }
       #settingsDialog.settings-clean .dialog-title { margin-bottom: 8px; }
@@ -99,7 +99,7 @@
       #settingsDialog.settings-clean .settings-row-value { color: var(--text); text-align: right; font-weight: 650; }
       #settingsDialog.settings-clean .settings-note { margin: 5px 0 0; }
       #settingsDialog.settings-clean .settings-storage-path {
-        margin-top: 4px; color: var(--muted); font-size: 11px; line-height: 1.4;
+        margin-top: 4px; color: var(--muted); font-size: 13px; line-height: 1.4;
       }
       #settingsDialog.settings-clean .settings-storage-actions { margin-top: 10px; }
       #settingsDialog.settings-clean .settings-storage-actions .button { width: 100%; }
@@ -172,6 +172,16 @@
     `;
 
     const advanced = document.createElement('details');
+    const driveActions = document.createElement('div');
+    driveActions.className = 'backup-actions settings-drive-actions';
+    for (const id of ['refreshBtn','downloadAllBtn']) {
+      const button = document.getElementById(id);
+      if (!button) continue;
+      button.type = 'button';
+      driveActions.appendChild(button);
+      button.addEventListener('click', () => dialog.close());
+    }
+    driveSection.appendChild(driveActions);
     advanced.className = 'settings-section settings-advanced';
     const summary = document.createElement('summary');
     summary.textContent = 'Advanced setup';
@@ -346,7 +356,7 @@
   // Compatibility for earlier HTML; current HTML declares the UI module directly.
   if (!document.querySelector('script[data-playlist-enhancements]')) {
     const script = document.createElement('script');
-    script.src = './playlist-enhancements.js?v=7';
+    script.src = './playlist-enhancements.js?v=8';
     script.dataset.playlistEnhancements = '1';
     document.head.appendChild(script);
   }

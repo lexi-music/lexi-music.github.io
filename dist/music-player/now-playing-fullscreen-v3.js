@@ -20,9 +20,13 @@
     .primary-transport svg, #prevBtn svg, #nextBtn svg { display:block; }
     .now-playing-close { display:none; position:absolute; z-index:3; top:calc(env(safe-area-inset-top) + 8px); left:12px; width:42px; height:42px; padding:0; border:0; border-radius:50%; background:transparent; color:#f3f3f4; align-items:center; justify-content:center; }
     .now-playing-close svg { display:block; width:28px; height:28px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
-    body.now-playing-expanded { overflow:hidden; touch-action:none; }
+    body.now-playing-expanded { overflow:hidden; touch-action:auto; }
     .player.expanded { z-index:200; top:0; bottom:0; height:100dvh; min-height:0; padding:calc(env(safe-area-inset-top) + 50px) 22px calc(env(safe-area-inset-bottom) + 14px); overflow:hidden; overscroll-behavior:contain; background:#0b0b0c; border-top:0; backdrop-filter:none; -webkit-backdrop-filter:none; display:grid; grid-template-rows:minmax(0,1fr) 30px 24px 82px; align-items:stretch; }
     .player.expanded .now-playing-close { display:flex; }
+    .now-playing-go { display:none; position:absolute; z-index:3; top:calc(env(safe-area-inset-top) + 8px); right:12px; min-height:42px; padding:0 12px; border:1px solid var(--border); border-radius:8px; background:#0b0b0c; color:var(--text); font-size:13px; }
+    .player.expanded .now-playing-go { display:block; }
+    .player:not(.expanded) .primary-transport svg { width:23px; height:23px; }
+    .player:not(.expanded) #nextBtn svg { width:27px; height:27px; }
     .player.expanded .player-main { width:min(520px,100%); height:100%; min-height:0; margin:0 auto; display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) 88px 48px; align-items:center; justify-items:stretch; gap:0; cursor:default; position:relative; }
     .player.expanded .now-artwork-wrap { width:min(80vw,40dvh,330px); height:min(80vw,40dvh,330px); flex:none; margin:0; align-self:center; justify-self:auto; position:relative; left:50%; transform:translateX(-50%); border-radius:18px; box-shadow:0 18px 46px rgba(0,0,0,.34); }
     .player.expanded .now-artwork { object-position:50% 50%; }
@@ -35,14 +39,14 @@
     .player.expanded .player-action { width:42px; height:42px; font-size:22px; }
     .player.expanded .seek, .player.expanded .seek-times, .player.expanded .player-controls { width:min(520px,100%); }
     .player.expanded .seek { align-self:center; margin:0 auto; }
-    .player.expanded .seek-times { align-self:center; margin:0 auto; font-size:11px; }
+    .player.expanded .seek-times { align-self:center; margin:0 auto; font-size:13px; }
     .player.expanded .player-controls { height:82px; margin:0 auto; display:grid; grid-template-columns:44px 70px 76px 70px 44px; column-gap:5px; align-items:center; justify-content:center; }
     .player.expanded .player-controls::before { content:''; width:44px; height:1px; }
     .player.expanded .transport { width:70px; height:70px; padding:0; }
     .player.expanded #prevBtn svg, .player.expanded #nextBtn svg { width:43px; height:43px; }
     .player.expanded .primary-transport { width:76px; height:76px; }
     .player.expanded .primary-transport svg { width:33px; height:33px; }
-    .player.expanded .repeat { width:44px; min-width:44px; flex-basis:44px; min-height:30px; margin:0; padding:3px 0; font-size:9.5px; }
+    .player.expanded .repeat { width:44px; min-width:44px; flex-basis:44px; min-height:30px; margin:0; padding:3px 0; font-size:11.5px; }
     @media (max-height:650px) {
       .player.expanded { padding-top:calc(env(safe-area-inset-top) + 44px); grid-template-rows:minmax(0,1fr) 28px 20px 74px; }
       .player.expanded .player-main { grid-template-rows:minmax(0,1fr) 76px 42px; }
@@ -61,6 +65,12 @@
   closeButton.setAttribute('aria-label', 'Close full-screen Now Playing');
   closeButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"></path></svg>';
   player.prepend(closeButton);
+  const goButton = document.createElement('button');
+  goButton.type = 'button';
+  goButton.id = 'goToCurrentSongBtn';
+  goButton.className = 'now-playing-go';
+  goButton.textContent = 'Go to current song';
+  player.prepend(goButton);
 
   function installTransportIcons() {
     if (prevBtn && !prevBtn.querySelector('svg[data-track-icon="prev"]')) prevBtn.innerHTML = '<svg data-track-icon="prev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"></path><path d="M18 6.2 9 12l9 5.8V6.2Z" fill="currentColor"></path></svg>';
@@ -83,6 +93,12 @@
   function openFullscreen() { if (player.classList.contains('hidden') || player.classList.contains('expanded')) return; player.classList.add('expanded'); document.body.classList.add('now-playing-expanded'); }
   function closeFullscreen() { if (!player.classList.contains('expanded')) return; player.classList.remove('expanded'); document.body.classList.remove('now-playing-expanded'); }
   playerMain.addEventListener('click', event => { if (player.classList.contains('expanded')) return; if (event.target.closest('button,input,a,[role="button"]')) return; openFullscreen(); });
+  goButton.addEventListener('click', () => {
+    const row = window.LexiMusic?.findCurrentTrackRow?.() || document.querySelector('.track-row.playing');
+    if (!row) return;
+    closeFullscreen();
+    requestAnimationFrame(() => row.scrollIntoView({block:'center',inline:'nearest'}));
+  });
   closeButton.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); closeFullscreen(); });
   document.addEventListener('keydown', event => { if (event.key === 'Escape') closeFullscreen(); });
   const playerObserver = new MutationObserver(() => { if (player.classList.contains('hidden')) closeFullscreen(); });

@@ -37,6 +37,24 @@ jobs:
         run: node tests/audio-handoff.cjs
       - name: Check JavaScript syntax
         run: find dist -name '*.js' -print0 | xargs -0 -n1 node --check
+      - name: Before and after mobile UI screenshots and regression
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          mkdir -p "$RUNNER_TEMP/music-before"
+          git archive "$BASE_SHA" dist | tar -x -C "$RUNNER_TEMP/music-before"
+          npm install --prefix "$RUNNER_TEMP/music-visual" --no-audit --no-fund --no-package-lock playwright@1.56.1
+          "$RUNNER_TEMP/music-visual/node_modules/.bin/playwright" install --with-deps chromium
+          NODE_PATH="$RUNNER_TEMP/music-visual/node_modules" node tests/ui-visual.cjs "$RUNNER_TEMP/music-before/dist" dist "$RUNNER_TEMP/music-ui-screenshots"
+      - name: Upload mobile UI comparison
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: music-ui-before-after-390x844
+          path: ${{ runner.temp }}/music-ui-screenshots
+          if-no-files-found: error
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: check
