@@ -66,7 +66,7 @@ async function setup(browser,site){
  await page.reload();
  await page.waitForSelector('.track-row .offline-badge.visible');
  await page.waitForSelector('.playlist-add');
- await page.waitForSelector('#nowArtworkWrap');
+ await page.waitForSelector('#nowArtworkWrap',{state:'attached'});
  return {context,page,errors,dialogs};
 }
 async function showPlaying(page){
