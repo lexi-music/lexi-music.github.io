@@ -13,8 +13,8 @@ const http = require('http');
     const redirected = await fetch(origin + '/index.html');
     assert(redirected.redirected);
     for (const [file, prefix] of [['dist/sw.js', '/'], ['dist/music-player/sw.js', '/music-player/']]) {
-      const handlers = {}, entries = new Map(), deleted = [];
-      const cache = {match: async key => entries.get(String(key))?.clone(), put: async (key, response) => entries.set(String(key), response.clone()), addAll: async () => {}};
+      const handlers = {}, entries = new Map(), deleted = [], installed = [];
+      const cache = {match: async key => entries.get(String(key))?.clone(), put: async (key, response) => entries.set(String(key), response.clone()), addAll: async paths => installed.push(...paths)};
       let offline = false, calls = 0;
       const context = {URL, Response, Headers, Promise, importScripts() {}, fetch: async request => { calls++; if (offline) throw Error('offline'); return redirected.clone(); },
         caches: {open: async () => cache, keys: async () => ['music-shell-old', 'music-routing-test-shell-old', 'sibling-cache'], delete: async key => {deleted.push(key); return true;}},
@@ -29,6 +29,22 @@ const http = require('http');
         // Fetch's navigation redirect guard, matching the reported Safari failure.
         assert(!(result.redirected && redirect !== 'follow'), file + ': redirected response reached navigation');
         return result;
+      }
+      let installation;
+      handlers.install({waitUntil:p=>installation=p}); await installation;
+      if (prefix !== '/') {
+        const retired = ['media-session-controls.js','media-session-controls-v6.js','playback-prefetch.js','sample-one.wav','sample-two.wav'];
+        for (const name of retired) {
+          assert(!installed.some(path=>path.includes(name)), 'Retired runtime file cached: '+name);
+          assert(!fs.existsSync('dist/music-player/'+name), 'Retired runtime file still published: '+name);
+        }
+        for (const path of installed) {
+          if (path !== './') assert(fs.existsSync('dist/music-player/'+path.replace(/^\.\//,'').split('?')[0]),'Missing shell file '+path);
+        }
+        assert(installed.includes('./audio-deck.js?v=4'));
+        assert(installed.includes('./ios-background-stall-recovery.js?v=4'));
+        assert(installed.includes('./playback-diagnostics.js?v=11'));
+        assert(installed.includes('./full-test-loader.js?v=23'));
       }
       // Already-installed workers can have redirected index.html in CacheStorage.
       entries.set('./index.html', redirected.clone());
@@ -52,9 +68,10 @@ const http = require('http');
       }
       let activation;
       handlers.activate({waitUntil:p=>activation=p}); await activation;
+      assert(deleted.includes(prefix==='/'?'music-routing-test-shell-old':'music-shell-old'));
       assert(!deleted.includes('sibling-cache'));
       assert(!deleted.includes(prefix==='/'?'music-shell-old':'music-routing-test-shell-old'));
     }
-    console.log('PASS: real redirected cached/network navigation, offline startup, auth/repair bypass, local audio and isolated cache cleanup');
+    console.log('PASS: real redirected cached/network navigation, offline startup, auth/repair bypass, local audio, retired-file removal, complete shell installation and isolated cache cleanup');
   } finally { await new Promise(resolve => server.close(resolve)); }
 })().catch(error => {console.error(error); process.exitCode = 1;});
