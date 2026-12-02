@@ -40,7 +40,7 @@ jobs:
       - name: Before and after mobile UI screenshots and regression
         if: github.event_name == 'pull_request'
         env:
-          BASE_SHA: b48e37b93b13fc46ca49ecffd58c814afacf2b84
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
           mkdir -p "$RUNNER_TEMP/music-before"
