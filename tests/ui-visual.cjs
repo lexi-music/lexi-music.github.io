@@ -11,7 +11,7 @@ assert(before && after && output, 'Usage: ui-visual.cjs BEFORE_DIST AFTER_DIST O
 fs.mkdirSync(output,{recursive:true});
 const MIME={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.webmanifest':'application/manifest+json'};
 const id=n=>'fixture-'+String(n).padStart(2,'0');
-const titles=['Morning light','Silver horizon','City after rain','Coastal road','Quiet hours','Northern sky','Blue afternoon','Open water','Night train','Paper lantern','Summer breeze','Slow motion','Golden hour','Evening tide','Far from home','Highland view','Soft rain','Across the valley','Under the stars','Sunrise walk','New season','Beyond the hills','Still waters','Cloud atlas','First flight','South wind','Green avenue','Daybreak','Midnight blue','A new day'];
+const titles=['Morning light','Silver horizon','City after rain','Coastal road','Quiet hours','Northern sky','Blue afternoon','Open water — a deliberately long song title for compact player ellipsis','Night train','Paper lantern','Summer breeze','Slow motion','Golden hour','Evening tide','Far from home','Highland view','Soft rain','Across the valley','Under the stars','Sunrise walk','New season','Beyond the hills','Still waters','Cloud atlas','First flight','South wind','Green avenue','Daybreak','Midnight blue','A new day'];
 const duration=90, rate=8000, dataBytes=duration*rate*2, wavBytes=44+dataBytes;
 const tracks=titles.map((title,i)=>({id:id(i+1),name:title+'.wav',title,mimeType:'audio/wav',size:wavBytes,createdTime:new Date(Date.UTC(2025,0,30-i)).toISOString(),modifiedTime:'2025-01-01T00:00:00.000Z',metadata:{title,artist:'Fixture Artist '+(i%5+1)},metadataScanned:true}));
 const gym=tracks.slice(0,24).map(x=>x.id);
@@ -27,6 +27,9 @@ async function server(root) {
   // Desktop mobile emulation has no hardware notch. Substitute the same
   // 47px/34px hardware safe-area values in both builds, only in this test server.
   if(['.css','.js','.html'].includes(ext)) data=data.toString('utf8').replaceAll('env(safe-area-inset-top)','47px').replaceAll('env(safe-area-inset-bottom)','34px');
+  // Reproduce the reported standalone short-dvh condition in the layout only.
+  // Both builds use identical screen and inset fixtures; fixed inset has no vh dependency.
+  if(ext==='.css')data=data.replace('height:100vh; height:100dvh; min-height:0; display:flex;', 'height:810px; min-height:0; display:flex;');
   res.writeHead(200,{'Content-Type':MIME[ext]||'application/octet-stream','Cache-Control':'no-store'});res.end(data);
  });
  await new Promise((resolve,reject)=>{s.once('error',reject);s.listen(0,'127.0.0.1',resolve)});
@@ -86,6 +89,15 @@ async function capture(browser,site,version,isAfter){
    assert(!/user-scalable\s*=\s*no|maximum-scale\s*=\s*1(?:\.0)?(?:,|$)/.test(result.zoom));
   }else await scrollList(page,580);
   await screenshot(page,version+'-01-list-scrolled');
+  await scrollList(page,100000);
+  await screenshot(page,version+'-06-list-bottom-no-player');
+  if(isAfter){
+   const bottom=await page.evaluate(()=>{const app=document.querySelector('#app'),list=document.querySelector('#trackList'),last=list.lastElementChild;return {position:getComputedStyle(app).position,appBottom:app.getBoundingClientRect().bottom,listBottom:list.getBoundingClientRect().bottom,lastBottom:last.getBoundingClientRect().bottom,padding:parseFloat(getComputedStyle(list).paddingBottom)}});
+   assert.equal(bottom.position,'fixed');assert.equal(bottom.appBottom,844);assert.equal(bottom.listBottom,844);
+   assert(bottom.lastBottom<=810&&bottom.lastBottom>=800);assert(bottom.padding>=34);
+   const actual=await page.evaluate(()=>Object.fromEntries(['#tabs .tab','#playlistAddSlot .playlist-add','.status-title','.status-detail','.small-control','.muted','.track-meta','.track-index','.offline-badge','.play-glyph','.progress-message','.bulk-bar','.bulk-actions .compact-button','.dialog-section-label','.help','#searchInput'].map(s=>[s,parseFloat(getComputedStyle(document.querySelector(s)).fontSize)])));
+   assert.deepEqual(actual,{'#tabs .tab':10.5,'#playlistAddSlot .playlist-add':10.5,'.status-title':11.5,'.status-detail':10.5,'.small-control':9.5,'.muted':10,'.track-meta':10,'.track-index':10.5,'.offline-badge':10.5,'.play-glyph':11,'.progress-message':10.5,'.bulk-bar':11,'.bulk-actions .compact-button':10,'.dialog-section-label':10,'.help':11,'#searchInput':16});
+  }
   await scrollList(page,0);
   await showPlaying(page);
   if(isAfter){
@@ -93,6 +105,27 @@ async function capture(browser,site,version,isAfter){
    assert(state.h>=104&&state.h<=108);assert.equal(state.playing,id(8));assert.notEqual(state.highlight,'none');assert.equal(state.audio,1);
   }
   await screenshot(page,version+'-02-playing');
+  await scrollList(page,100000);
+  await screenshot(page,version+'-07-playing-list-bottom');
+  if(isAfter){
+   const geometry=await page.evaluate(()=>{const p=document.querySelector('#player'),l=document.querySelector('#trackList'),t=document.querySelector('#nowTitle'),r=p.getBoundingClientRect();return {bottom:r.bottom,top:r.top,height:r.height,listBottom:l.getBoundingClientRect().bottom,lastBottom:l.lastElementChild.getBoundingClientRect().bottom,ellipsis:getComputedStyle(t).textOverflow,truncated:t.scrollWidth>t.clientWidth,metaFont:parseFloat(getComputedStyle(document.querySelector('#nowMeta')).fontSize),controls:['prevBtn','playBtn','nextBtn','repeatBtn'].map(id=>{const b=document.getElementById(id).getBoundingClientRect();return {id,width:b.width,height:b.height,left:b.left,right:b.right,bottom:b.bottom}})}});
+   assert.equal(geometry.bottom,844);assert.equal(geometry.height,106);assert.equal(geometry.listBottom,844);assert(geometry.lastBottom<=geometry.top&&geometry.lastBottom>=geometry.top-12);
+   assert.equal(geometry.ellipsis,'ellipsis');assert(geometry.truncated);assert.equal(geometry.metaFont,12.5);
+   for(const b of geometry.controls)assert(b.width>=40&&b.height>=40&&b.left>=0&&b.right<=390&&b.bottom<=810,b.id+' clipped or below safe area');
+   for(let i=1;i<geometry.controls.length;i++)assert(geometry.controls[i-1].right<=geometry.controls[i].left,'Controls overlap');
+   await page.locator('#nextBtn').click();
+   await page.waitForFunction(()=>document.querySelector('.track-row.playing')?.dataset.id==='fixture-09');
+   await page.locator('#prevBtn').click();
+   await page.waitForFunction(()=>document.querySelector('.track-row.playing')?.dataset.id==='fixture-08');
+   const repeat=await page.locator('#repeatBtn').getAttribute('data-mode');
+   await page.locator('#repeatBtn').click();
+   assert.notEqual(await page.locator('#repeatBtn').getAttribute('data-mode'),repeat);
+   await page.locator('#repeatBtn').click();await page.locator('#repeatBtn').click();
+   assert.equal(await page.locator('#repeatBtn').getAttribute('data-mode'),repeat);
+   await page.locator('#playBtn').click();await page.waitForFunction(()=>document.querySelector('#audio').paused);
+   await page.locator('#playBtn').click();await page.waitForFunction(()=>!document.querySelector('#audio').paused);
+   assert.equal(await page.locator('#player').evaluate(e=>e.classList.contains('expanded')),false);
+  }
   await page.locator('#nowTitle').click();
   await page.waitForSelector('#player.expanded');
   if(isAfter)assert(await page.locator('#goToCurrentSongBtn').isVisible());
@@ -115,7 +148,7 @@ async function capture(browser,site,version,isAfter){
   }else await page.locator('#nowPlayingCloseBtnV3').click();
   await page.locator('#settingsBtn').click();
   await page.waitForSelector('#settingsDialog[open]');
-  if(isAfter){assert(await page.locator('#settingsDialog #refreshBtn').isVisible());assert(await page.locator('#settingsDialog #downloadAllBtn').isVisible());const b=await page.locator('#settingsDialog').boundingBox();assert(b.y>=47);assert(b.y+b.height<=810)}
+  if(isAfter){assert.equal(await page.locator('.settings-storage-path').evaluate(e=>parseFloat(getComputedStyle(e).fontSize)),11);assert(await page.locator('#settingsDialog #refreshBtn').isVisible());assert(await page.locator('#settingsDialog #downloadAllBtn').isVisible());const b=await page.locator('#settingsDialog').boundingBox();assert(b.y>=47);assert(b.y+b.height<=810)}
   await screenshot(page,version+'-04-settings');
   await page.locator('#settingsDialog button[value="cancel"]').click();
   await page.locator('#searchInput').focus();
@@ -165,11 +198,11 @@ async function capture(browser,site,version,isAfter){
 (async()=>{
  const sites=await Promise.all([server(before),server(after)]),browser=await chromium.launch({headless:true});
  try{
-  await capture(browser,sites[0],'before-v1.13',false);
-  await capture(browser,sites[1],'after-v1.14',true);
+  await capture(browser,sites[0],'before-v1.14',false);
+  await capture(browser,sites[1],'after-v1.15',true);
   const pngs=fs.readdirSync(output).filter(f=>f.endsWith('.png'));
-  assert.equal(pngs.length,10);
+  assert.equal(pngs.length,14);
   for(const name of pngs){const png=fs.readFileSync(path.join(output,name));assert.equal(png.readUInt32BE(16),390);assert.equal(png.readUInt32BE(20),844)}
-  console.log('PASS: 10 actual-browser screenshots at 390x844; fixed safe-area chrome, scroll isolation, compact player, current-song navigation, input sizes, full playlist button, tap targets, Settings actions, single/bulk prepend and manual order');
+  console.log('PASS: 14 actual-browser screenshots at 390x844; short-dvh simulation, fixed screen bottom, safe-area list padding with and without player, restored font sizes, all four compact controls and ellipsis; prior UI, playlist and manual order regressions');
  }finally{await browser.close();await Promise.all(sites.map(s=>s.close()))}
 })().catch(e=>{console.error(e);process.exitCode=1});
