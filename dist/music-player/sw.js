@@ -1,8 +1,8 @@
-// App version: v1.15
+// App version: v1.16
 importScripts('./offline-audio.js?v=1');
 const CACHE_PREFIX = 'music-shell-';
-const CACHE = 'music-shell-v110-release-v1.15';
-const SHELL = ['./full-test-loader.js?v=25', './icon.png', './lexi-music-icon.png?v=1', './audio-deck.js?v=4', './offline-audio.js?v=1', './playback-diagnostics.js?v=11', './media-session-next-guard.js?v=1', './', './styles.css?v=23', './app-player.js?v=20', './ios-background-stall-recovery.js?v=4', './audio-storage-player.js?v=1', './metadata.js?v=1', './player-settings.js?v=6', './playlist-enhancements.js?v=9', './now-playing-fullscreen-v3.js?v=3', './manifest.json?v=3', './reset.html'];
+const CACHE = 'music-shell-v111-release-v1.16';
+const SHELL = ['./full-test-loader.js?v=26', './icon.png', './lexi-music-icon.png?v=1', './audio-deck.js?v=4', './offline-audio.js?v=1', './playback-diagnostics.js?v=11', './media-session-next-guard.js?v=1', './', './styles.css?v=24', './app-player.js?v=20', './ios-background-stall-recovery.js?v=4', './audio-storage-player.js?v=1', './metadata.js?v=1', './player-settings.js?v=7', './playlist-enhancements.js?v=10', './now-playing-fullscreen-v3.js?v=4', './manifest.json?v=3', './reset.html'];
 function navigationResponse(response) {
   if (!response.redirected) return response;
   const headers = new Headers(response.headers);
@@ -11,7 +11,7 @@ function navigationResponse(response) {
   return new Response(response.body, {status: response.status, statusText: response.statusText, headers});
 }
 const ALIASES = {
-  'full-test-loader.js': './full-test-loader.js?v=25',
+  'full-test-loader.js': './full-test-loader.js?v=26',
   'audio-deck.js': './audio-deck.js?v=4',
   'playback-diagnostics.js': './playback-diagnostics.js?v=11',
   'media-session-next-guard.js': './media-session-next-guard.js?v=1',
@@ -20,12 +20,12 @@ const ALIASES = {
   'app-player.js': './app-player.js?v=20',
   'ios-background-stall-recovery.js': './ios-background-stall-recovery.js?v=4',
   'audio-storage-player.js': './audio-storage-player.js?v=1',
-  'player-settings.js': './player-settings.js?v=6',
-  'player-ui.js': './player-settings.js?v=6',
-  'playlist-enhancements.js': './playlist-enhancements.js?v=9',
-  'now-playing-fullscreen-v3.js': './now-playing-fullscreen-v3.js?v=3',
+  'player-settings.js': './player-settings.js?v=7',
+  'player-ui.js': './player-settings.js?v=7',
+  'playlist-enhancements.js': './playlist-enhancements.js?v=10',
+  'now-playing-fullscreen-v3.js': './now-playing-fullscreen-v3.js?v=4',
   'metadata.js': './metadata.js?v=1',
-  'styles.css': './styles.css?v=23',
+  'styles.css': './styles.css?v=24',
   'manifest.json': './manifest.json?v=3'
 };
 self.addEventListener('install', event => {
