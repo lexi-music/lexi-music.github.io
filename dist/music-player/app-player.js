@@ -211,7 +211,7 @@
 
   function toggleFavorite(id) {
     if (!id) return;
-    favorites = isFavorite(id) ? favorites.filter(x => x !== id) : [...favorites, id];
+    favorites = isFavorite(id) ? favorites.filter(x => x !== id) : [id, ...favorites];
     saveFavorites();
     updatePlayerFavoriteButton();
     render();
@@ -337,7 +337,7 @@
     if (els.downloadAllBtn) els.downloadAllBtn.disabled = dataBusy;
     if (els.downloadViewBtn) els.downloadViewBtn.disabled = dataBusy;
     if (els.bulkRemoveDownloadBtn) els.bulkRemoveDownloadBtn.disabled = dataBusy;
-    if (els.downloadAllBtn) els.downloadAllBtn.classList.toggle('hidden', !library.length || offlineIds.size >= library.length);
+    if (els.downloadAllBtn) els.downloadAllBtn.classList.remove('hidden');
   }
 
   function showProgress(text = '') {
@@ -1237,6 +1237,7 @@
       label.append(checkbox, span);
       els.playlistChoices.appendChild(label);
     }
+    els.playlistDialog.dispatchEvent(new CustomEvent('lexi-playlist-selection', {detail:{mode,ids:[...dialogTrackIds]}}));
     els.playlistDialog.showModal();
   }
 
@@ -1246,16 +1247,16 @@
     if (dialogMode === 'add') {
       for (const name of checked) {
         if (!PLAYLIST_NAMES.includes(name)) continue;
-        const set = new Set(playlists[name]);
-        dialogTrackIds.forEach(id => set.add(id));
-        playlists[name] = [...set];
+        const existing = playlists[name];
+        playlists[name] = [...dialogTrackIds.filter(id => !existing.includes(id)), ...existing];
       }
     } else {
       const id = dialogTrackIds[0];
       for (const name of PLAYLIST_NAMES) {
-        const set = new Set(playlists[name]);
-        checked.has(name) ? set.add(id) : set.delete(id);
-        playlists[name] = [...set];
+        const existing = playlists[name];
+        playlists[name] = checked.has(name)
+          ? (existing.includes(id) ? existing : [id, ...existing])
+          : existing.filter(member => member !== id);
       }
     }
     savePlaylists();
@@ -1470,7 +1471,24 @@
     els.audio.addEventListener('playing', installMediaControls);
   }
 
+  function findCurrentTrackRow() {
+    if (!currentTrackId) return null;
+    const find = () => [...els.trackList.querySelectorAll('.track-row')].find(row => row.dataset.id === currentTrackId);
+    let row = find();
+    if (row) return row;
+    // Do not discard an in-progress manual order or restart playback.
+    if (document.body.classList.contains('ordering')) {
+      alert('Finish playlist Order before going to a song outside this playlist.');
+      return null;
+    }
+    if (els.searchInput.value) { els.searchInput.value = ''; render(); }
+    row = find();
+    if (!row) { els.tabs.querySelector('.tab[data-view="ALL"]')?.click(); row = find(); }
+    return row || null;
+  }
+
   window.LexiMusic = Object.freeze({
+    findCurrentTrackRow,
     play: resumePlayback, pause: pausePlayback,
     next: () => nextTrack(false), previous: () => prevTrack(true),
     clearDownloads: () => runDataOperation(async () => {
