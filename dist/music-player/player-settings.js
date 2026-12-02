@@ -73,7 +73,7 @@
   function setupSettingsPanel() {
     const dialog = document.getElementById('settingsDialog');
     const form = document.getElementById('settingsForm');
-    const clientInput = document.getElementById('clientIdInput');
+    const clientInput = document.getElementById('apiKeyInput') || document.getElementById('clientIdInput');
     const folderInput = document.getElementById('folderIdInput');
     const saveButton = document.getElementById('saveSettingsBtn');
     const exportButton = document.getElementById('exportBackupBtn');
@@ -132,6 +132,10 @@
     const backupSection = exportButton.closest('.settings-section');
     const actions = dialog.querySelector('.dialog-actions');
 
+    const keyLabel = clientField?.querySelector('span');
+    if (keyLabel) keyLabel.textContent = 'Google Drive API key';
+    clientInput.type = 'password';
+    clientInput.placeholder = 'Paste API key';
     clientInput.readOnly = false;
     folderInput.readOnly = false;
     clientInput.tabIndex = 0;
@@ -164,7 +168,7 @@
     driveSection.innerHTML = `
       <div class="settings-section-title">Google Drive</div>
       <div class="settings-row"><span class="settings-row-label">MUSIC folder</span><span id="settingsDriveStatus" class="settings-row-value">Configured</span></div>
-      <p class="help settings-note">Enter your Drive connection in Advanced setup, then Save. Authorization is requested only when needed.</p>
+      <p class="help settings-note">Enter the restricted API key and new shared folder ID in Advanced setup, then Save.</p>
     `;
 
     const advanced = document.createElement('details');
@@ -175,7 +179,7 @@
     if (clientField) advanced.appendChild(clientField);
     if (folderField) advanced.appendChild(folderField);
     if (originalHelp) {
-      originalHelp.textContent = 'These settings stay on this device. Save, then tap Refresh to connect your private library.';
+      originalHelp.textContent = 'These settings stay on this device. Save to sync your shared MUSIC folder. No Google sign-in is required.';
       advanced.appendChild(originalHelp);
     }
 

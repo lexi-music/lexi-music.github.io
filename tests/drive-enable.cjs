@@ -2,9 +2,64 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert');
 (async()=>{
  const source=fs.readFileSync('dist/music-player/full-test-loader.js','utf8'),scripts=[],hints=[];let gym=0;
  const c={localStorage:{getItem(){throw Error('Loader must preserve library storage')},setItem(){throw Error('Loader must not seed songs')}},fetch(){throw Error('Loader must not fetch fixtures')},document:{body:{append(el){if(el.src){scripts.push(el.src);queueMicrotask(()=>el.onload())}}},createElement(){return {dataset:{},style:{},remove(){}}},addEventListener(){throw Error('Refresh must not be intercepted')},getElementById(id){return id==='statusCard'?{after:el=>hints.push(el.textContent)}:{textContent:''}},querySelector(selector){assert.equal(selector,'.tab[data-view="GYM"]');return {click(){gym++}}}},Promise,Error};
- vm.createContext(c);await vm.runInContext(source,c);assert.equal(scripts.length,9);assert.equal(new Set(scripts).size,9);assert(scripts.includes('media-session-next-guard.js?v=1'));assert(scripts.includes('app-player.js?v=18'));assert(scripts.indexOf('ios-background-stall-recovery.js?v=4') >= 0);assert(scripts.indexOf('ios-background-stall-recovery.js?v=4') < scripts.indexOf('app-player.js?v=18'));assert.equal(gym,1);assert.equal(hints.length,0);
- const sw=fs.readFileSync('dist/music-player/sw.js','utf8');assert(sw.includes("'full-test-loader.js': './full-test-loader.js?v=22'"));assert(sw.includes("'media-session-next-guard.js': './media-session-next-guard.js?v=1'"));
- // app-player.js intentionally changes in this release; preserve all unchanged-module hash gates.
- const expectedHashes={"audio-deck.js": "c4835829e780222b038e63a2be5e7532f6a631152bed02d69ed4df32c84cda94", "offline-audio.js": "8f65c04c7653f03a11082577508b77e1e208d4c5f23fc1b29b7393e9174a5c97", "audio-storage-player.js": "94aa93cdac9a6f1daca0f1317128b9c755f2b2f5c2dfbc7c27e1ea30678e9b29", "metadata.js": "0f3cff81f2531c53f2271ceb7c196d597b463d85ab1315cceb8890d93f3ae6d5", "player-settings.js": "1885250127fb9f9bbad03847ba21665a04e675209964e350c9896b5cb599c8d6", "playlist-enhancements.js": "d6644fef70be5ec37f1dc1a84068a79e0487f21c1206dd3a166d82575f582570", "now-playing-fullscreen-v3.js": "1828d504ade5f7397abaf3be11c6135f9304976711a8c37bdfc6ca7161874113", "media-session-next-guard.js": "45af6b6e5724208063f0365bcc31e88fe6c94d150be24085524d9f1283dec126"};for(const [file,expected] of Object.entries(expectedHashes))assert.equal(require('crypto').createHash('sha256').update(fs.readFileSync('dist/music-player/'+file)).digest('hex'),expected,file);
+ vm.createContext(c);await vm.runInContext(source,c);assert.equal(scripts.length,9);assert.equal(new Set(scripts).size,9);assert(scripts.includes('media-session-next-guard.js?v=1'));assert(scripts.includes('app-player.js?v=19'));assert(scripts.indexOf('ios-background-stall-recovery.js?v=4') >= 0);assert(scripts.indexOf('ios-background-stall-recovery.js?v=4') < scripts.indexOf('app-player.js?v=19'));assert.equal(gym,1);assert.equal(hints.length,0);
+ const sw=fs.readFileSync('dist/music-player/sw.js','utf8');assert(sw.includes("'full-test-loader.js': './full-test-loader.js?v=23'"));assert(sw.includes("'media-session-next-guard.js': './media-session-next-guard.js?v=1'"));
+ // app-player.js and player-settings.js intentionally change; preserve all unchanged-module hash gates.
+ const expectedHashes={"audio-deck.js": "c4835829e780222b038e63a2be5e7532f6a631152bed02d69ed4df32c84cda94", "offline-audio.js": "8f65c04c7653f03a11082577508b77e1e208d4c5f23fc1b29b7393e9174a5c97", "audio-storage-player.js": "94aa93cdac9a6f1daca0f1317128b9c755f2b2f5c2dfbc7c27e1ea30678e9b29", "metadata.js": "0f3cff81f2531c53f2271ceb7c196d597b463d85ab1315cceb8890d93f3ae6d5", "playlist-enhancements.js": "d6644fef70be5ec37f1dc1a84068a79e0487f21c1206dd3a166d82575f582570", "now-playing-fullscreen-v3.js": "1828d504ade5f7397abaf3be11c6135f9304976711a8c37bdfc6ca7161874113", "media-session-next-guard.js": "45af6b6e5724208063f0365bcc31e88fe6c94d150be24085524d9f1283dec126"};for(const [file,expected] of Object.entries(expectedHashes))assert.equal(require('crypto').createHash('sha256').update(fs.readFileSync('dist/music-player/'+file)).digest('hex'),expected,file);
+ await verifyDriveSync();
  console.log('PASS: existing storage untouched, no fixture seeding/network, Refresh unblocked, nine runtime modules once, GYM selected, current loader aliases, accepted runtime hashes; targeted lock-screen Next guard; empty folder default and editable device settings');
 })().catch(e=>{console.error(e);process.exit(1)});
+
+async function verifyDriveSync(){
+ const assert=require('node:assert/strict'), source=fs.readFileSync('dist/music-player/app-player.js','utf8');
+ const html=fs.readFileSync('dist/music-player/index.html','utf8'),settingsModule=fs.readFileSync('dist/music-player/player-settings.js','utf8');
+ assert(html.includes('id="apiKeyInput"') && !html.includes('Google OAuth'));
+ assert(settingsModule.includes('Google Drive API key'));
+ assert(!/drive\.readonly|gsi\/client|initTokenClient|requestAccessToken|Bearer /.test(source));
+ const prefs=new Map([['musicPwaSettings',JSON.stringify({clientId:'legacy',folderId:'legacy-folder'})],['musicPwaGoogleAccessToken','obsolete'],['musicPwaGoogleAuthorized','yes'],['musicPwaGoogleForceConsent','yes'],['musicPwaLibraryV2',JSON.stringify([{id:'old',name:'old.mp3',size:3,modifiedTime:'m'},{id:'keep',name:'keep.mp3',size:3,modifiedTime:'m'}])],['musicPwaFavorites','["old","keep"]'],['musicPwaPlaylists','{"GYM":["old","keep"]}']]);
+ const rows=new Map([['old',{size:3,modifiedTime:'m'}],['keep',{size:3,modifiedTime:'m'}]]);
+ const audio={paused:true},nodes=new Map(),calls=[],puts=[],deleted=[],alerts=[];
+ const node=id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',classList:{add(){},toggle(){},remove(){}},setAttribute(){}});return nodes.get(id)};
+ const good={id:'keep',name:'keep.mp3',mimeType:'audio/mpeg',size:'3',modifiedTime:'m'};
+ const newFile=id=>({id,name:id+'.mp3',mimeType:'audio/mpeg',size:'3',modifiedTime:'m'});
+ let pages=[],fetching=0,maxFetching=0,failDownload=new Set();
+ const context=vm.createContext({console,URL,AbortSignal,AbortController,DOMException,ArrayBuffer,Blob,Date,
+  localStorage:{getItem:k=>prefs.get(k)||null,setItem:(k,v)=>prefs.set(k,v),removeItem:k=>prefs.delete(k)},
+  navigator:{onLine:true},document:{visibilityState:'visible',getElementById:id=>id==='audio'?audio:node(id)},
+  window:{LexiAudioStorage:{ready:Promise.resolve(),getIndex:()=>Object.fromEntries(rows),put:async v=>{puts.push(v.id);rows.set(v.id,{size:v.blob.__musicBytes.byteLength,modifiedTime:v.modifiedTime})},deleteKey:async id=>{deleted.push(id);throw Error('sync must never delete')}}},
+  setTimeout(){return 1},clearTimeout(){},alert:m=>alerts.push(m),
+  fetch:async (url,opt)=>{const u=new URL(url);assert.equal(u.searchParams.get('key'),'FAKE_KEY_FOR_TEST_ONLY_123456789');assert.equal(opt.cache,'no-store');assert.equal(opt.referrerPolicy,'strict-origin-when-cross-origin');assert(!opt.headers?.Authorization);calls.push(u);
+   if(u.pathname==='/drive/v3/files'){assert(pages.length,'Unexpected listing');return {ok:true,json:async()=>pages.shift()}}
+   const id=decodeURIComponent(u.pathname.split('/').pop());fetching++;maxFetching=Math.max(maxFetching,fetching);
+   await Promise.resolve();fetching--;if(failDownload.has(id))return {ok:false,status:403};
+   return {ok:true,headers:{get:()=> 'audio/mpeg'},arrayBuffer:async()=>new ArrayBuffer(3)};
+  }});
+ const marker='  init().catch(error => {';
+ vm.runInContext(source.replace(marker,`
+   render=()=>{}; migrateDriveSettings(); library=readLibrary(); rebuildOfflineState(); libraryReady=true;
+   window.test={settings:()=>settings,configure(){settings={apiKey:'FAKE_KEY_FOR_TEST_ONLY_123456789',folderId:'new-folder-id-test'};saveSettings()},autoSyncIfDue,refreshFromDrive,lib:()=>library.map(t=>t.id),lastAttempt:()=>lastAutoSyncAttempt};
+   return;
+ `+marker),context);
+ const t=context.window.test;
+ assert.equal(t.settings().apiKey,'');assert.equal(t.settings().folderId,'');
+ assert(!prefs.has('musicPwaGoogleAccessToken')&&!prefs.has('musicPwaGoogleAuthorized')&&!prefs.has('musicPwaGoogleForceConsent'));
+ assert(!prefs.get('musicPwaSettings').includes('legacy'));assert.equal(t.autoSyncIfDue(true),undefined);
+ t.configure();
+ const before=prefs.get('musicPwaLibraryV2'),fav=prefs.get('musicPwaFavorites'),playlist=prefs.get('musicPwaPlaylists');
+ for(const invalid of [[{files:[]}],[{files:[good],nextPageToken:'p'},{files:[newFile('bad')],incompleteSearch:true}],[{files:[good,null]}],[{files:[good],nextPageToken:'p'},{files:[good]}]]){
+   pages=invalid;await t.refreshFromDrive(true);assert.equal(prefs.get('musicPwaLibraryV2'),before);assert.equal(puts.length,0);assert.equal(deleted.length,0);
+ }
+ pages=[{files:[good,newFile('new1')],nextPageToken:'p'},{files:[newFile('new2'),newFile('new3')]}];failDownload.add('new2');
+ await t.autoSyncIfDue(true);
+ assert.deepEqual(Array.from(t.lib()).sort(),['keep','new1','new2','new3','old']);
+ assert.deepEqual(puts.sort(),['new1','new3']);assert.equal(maxFetching,1);assert.equal(deleted.length,0);
+ assert(rows.has('old')&&rows.has('keep'));assert.equal(prefs.get('musicPwaFavorites'),fav);assert.equal(prefs.get('musicPwaPlaylists'),playlist);assert.equal(alerts.length,0);
+ const n=calls.length;assert.equal(t.autoSyncIfDue(),undefined);assert.equal(calls.length,n);
+ audio.paused=false;assert.equal(t.autoSyncIfDue(true),undefined);audio.paused=true;
+ context.document.visibilityState='hidden';assert.equal(t.autoSyncIfDue(true),undefined);context.document.visibilityState='visible';
+ context.navigator.onLine=false;assert.equal(t.autoSyncIfDue(true),undefined);context.navigator.onLine=true;
+ failDownload.clear();pages=[{files:[good,newFile('new1'),newFile('new2'),newFile('new3')]}];
+ const retry=t.autoSyncIfDue(true);assert.equal(t.autoSyncIfDue(true),undefined);await retry;
+ assert.deepEqual(puts.sort(),['new1','new2','new3']);assert.equal(deleted.length,0);assert.equal(alerts.length,0);
+ console.log('PASS: legacy auth removed; device-only settings; malformed/empty/paginated listing safety; additive sync, sequential downloads, retry, idle/online/visibility and duplicate-sync guards');
+}

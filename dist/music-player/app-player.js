@@ -6,13 +6,12 @@
   window.__lexiMediaControlsV6 = true;
 
   const DEFAULT_FOLDER_ID = '';
-  const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
+  const AUTO_SYNC_INTERVAL_MS = 15 * 60 * 1000;
   const SETTINGS_KEY = 'musicPwaSettings';
   const LIBRARY_KEY = 'musicPwaLibraryV2';
   const PLAYLISTS_KEY = 'musicPwaPlaylists';
   const CUSTOM_PLAYLISTS_KEY = 'musicPwaCustomPlaylists';
   const FAVORITES_KEY = 'musicPwaFavorites';
-  const TOKEN_KEY = 'musicPwaGoogleAccessToken';
   const PLAYLIST_NAMES = ['GYM', 'FEEL GOOD', 'BOSSA'];
   const PLAYLIST_ALIASES = {
     GYM: ['GYM', '1 - GYM'],
@@ -22,8 +21,11 @@
   const SUPPORTED_MIMES = new Set(['audio/mpeg', 'audio/mp4', 'audio/x-m4a', 'audio/flac', 'audio/x-flac']);
 
   const els = Object.fromEntries([
-    'audio','connectionLabel','statusDetail','connectBtn','refreshBtn','settingsBtn','searchInput','downloadAllBtn','tabs','viewTitle','viewCount','shuffleBtn','selectBtn','downloadViewBtn','bulkBar','selectedCount','bulkSelectAllBtn','bulkDeselectAllBtn','bulkAddBtn','bulkRemoveBtn','bulkRemoveDownloadBtn','bulkCancelBtn','progressMessage','trackList','emptyState','player','nowTitle','nowMeta','nowStatus','playerFavoriteBtn','playerPlaylistBtn','seek','prevBtn','playBtn','nextBtn','repeatBtn','playlistDialog','playlistDialogTitle','playlistChoices','savePlaylistsBtn','settingsDialog','settingsForm','clientIdInput','folderIdInput','exportBackupBtn','importBackupBtn','backupFileInput','saveSettingsBtn','trackTemplate'
+    'audio','connectionLabel','statusDetail','connectBtn','refreshBtn','settingsBtn','searchInput','downloadAllBtn','tabs','viewTitle','viewCount','shuffleBtn','selectBtn','downloadViewBtn','bulkBar','selectedCount','bulkSelectAllBtn','bulkDeselectAllBtn','bulkAddBtn','bulkRemoveBtn','bulkRemoveDownloadBtn','bulkCancelBtn','progressMessage','trackList','emptyState','player','nowTitle','nowMeta','nowStatus','playerFavoriteBtn','playerPlaylistBtn','seek','prevBtn','playBtn','nextBtn','repeatBtn','playlistDialog','playlistDialogTitle','playlistChoices','savePlaylistsBtn','settingsDialog','settingsForm','apiKeyInput','folderIdInput','exportBackupBtn','importBackupBtn','backupFileInput','saveSettingsBtn','trackTemplate'
   ].map(id => [id, id === 'audio' ? (window.LexiMusicAudio || document.getElementById(id)) : document.getElementById(id)]));
+
+  // Older cached HTML may still use the previous input ID.
+  if (!els.apiKeyInput) els.apiKeyInput = document.getElementById('clientIdInput');
 
   function ensureSelectionControls() {
     if (!els.bulkBar || (els.bulkSelectAllBtn && els.bulkDeselectAllBtn)) return;
@@ -54,10 +56,9 @@
   let playlists = loadPlaylists();
   let favorites = loadFavorites();
   let settings = loadSettings();
-  let accessToken = readCachedToken();
-  let tokenClient = null;
-  let authorizationPending = false;
-  let googleReady = !!window.google?.accounts?.oauth2?.initTokenClient;
+  let syncPending = false;
+  let lastAutoSyncAttempt = 0;
+  let libraryReady = false;
   let currentView = 'GYM';
   let currentTrackId = null;
   let currentObjectUrl = null;
@@ -107,11 +108,22 @@
 
   function loadSettings() {
     const saved = safeJson(localStorage.getItem(SETTINGS_KEY) || '{}', {});
-    return { clientId: '', folderId: DEFAULT_FOLDER_ID, ...(saved || {}) };
+    // Do not reuse the legacy private folder configuration on the public-key path.
+    return { apiKey: typeof saved?.apiKey === 'string' ? saved.apiKey.trim() : '',
+      folderId: typeof saved?.apiKey === 'string' && typeof saved?.folderId === 'string' ? saved.folderId.trim() : DEFAULT_FOLDER_ID };
   }
 
   function saveSettings() {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  }
+
+  function driveConfigured(config = settings) {
+    return /^[A-Za-z0-9_-]{20,}$/.test(config.apiKey) && /^[A-Za-z0-9_-]{10,}$/.test(config.folderId);
+  }
+
+  function migrateDriveSettings() {
+    for (const key of ['musicPwaGoogleAccessToken', 'musicPwaGoogleAuthorized', 'musicPwaGoogleForceConsent']) localStorage.removeItem(key);
+    saveSettings();
   }
 
   function readLibrary() {
@@ -203,32 +215,6 @@
     saveFavorites();
     updatePlayerFavoriteButton();
     render();
-  }
-
-  function readCachedToken() {
-    const record = safeJson(localStorage.getItem(TOKEN_KEY) || 'null', null);
-    if (!record?.token || !Number.isFinite(record.expiresAt)) return null;
-    if (record.expiresAt <= Date.now() + 60_000) {
-      localStorage.removeItem(TOKEN_KEY);
-      return null;
-    }
-    return record.token;
-  }
-
-  function saveCachedToken(response) {
-    if (!response?.access_token) return;
-    const expiresIn = Math.max(60, Number(response.expires_in || 3600));
-    accessToken = response.access_token;
-    localStorage.setItem(TOKEN_KEY, JSON.stringify({
-      token: response.access_token,
-      expiresAt: Date.now() + expiresIn * 1000
-    }));
-  }
-
-  function invalidateToken() {
-    accessToken = null;
-    localStorage.removeItem(TOKEN_KEY);
-    updateUtilityActions();
   }
 
   function audioStorage() {
@@ -347,7 +333,7 @@
   function updateUtilityActions() {
     const online = navigator.onLine;
     if (els.connectBtn) els.connectBtn.classList.add('hidden');
-    if (els.refreshBtn) els.refreshBtn.disabled = !online || dataBusy || authorizationPending;
+    if (els.refreshBtn) els.refreshBtn.disabled = !online || dataBusy || syncPending;
     if (els.downloadAllBtn) els.downloadAllBtn.disabled = dataBusy;
     if (els.downloadViewBtn) els.downloadViewBtn.disabled = dataBusy;
     if (els.bulkRemoveDownloadBtn) els.bulkRemoveDownloadBtn.disabled = dataBusy;
@@ -384,104 +370,54 @@
     sortLibrary();
     rebuildOfflineState();
     render();
-    setStatus(navigator.onLine ? (accessToken ? 'Google Drive connected' : 'Library ready') : 'Offline mode', statusDetail());
+    setStatus(navigator.onLine ? (driveConfigured() ? 'Library ready' : 'Drive setup required') : 'Offline mode', statusDetail());
   }
 
-  function preloadGoogleIdentity() {
-    if (window.google?.accounts?.oauth2?.initTokenClient) {
-      googleReady = true;
-      return;
+  async function driveFetch(url, options = {}, config = settings) {
+    if (!driveConfigured(config)) throw new Error('Open Settings and enter the Drive API key and folder ID.');
+    const target = new URL(url);
+    if (target.origin !== 'https://www.googleapis.com' || !target.pathname.startsWith('/drive/v3/')) throw new Error('Invalid Drive request.');
+    target.searchParams.set('key', config.apiKey);
+    let res;
+    try {
+      res = await fetch(target.toString(), {
+        ...options,
+        cache: 'no-store',
+        referrerPolicy: 'strict-origin-when-cross-origin',
+        signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(90000)]) : AbortSignal.timeout(90000)
+      });
+    } catch (_) {
+      // Do not expose a credential-bearing request URL in the UI or diagnostics.
+      options.signal?.throwIfAborted();
+      throw new Error('Google Drive could not be reached. Saved downloads were kept.');
     }
-    let script = document.querySelector('script[data-google-identity]');
-    if (!script) {
-      script = document.createElement('script');
-      script.src = 'https://accounts.google.com/gsi/client';
-      script.async = true;
-      script.defer = true;
-      script.dataset.googleIdentity = '1';
-      document.head.appendChild(script);
-    }
-    script.addEventListener('load', () => { googleReady = true; }, { once: true });
-    script.addEventListener('error', () => { googleReady = false; }, { once: true });
-  }
-
-  function requestTokenFromRefreshTap() {
-    if (!navigator.onLine || authorizationPending) return;
-    if (!settings.clientId) {
-      setStatus('Drive setup required', 'Open Settings and add the Google OAuth Client ID.');
-      return;
-    }
-    if (!googleReady || !window.google?.accounts?.oauth2?.initTokenClient) {
-      preloadGoogleIdentity();
-      setStatus('Preparing Google sign-in…', 'Tap Refresh again in a moment.');
-      return;
-    }
-
-    authorizationPending = true;
-    updateUtilityActions();
-    setStatus('Connecting to Google Drive…', 'Authorize the Google account if prompted.');
-    tokenClient = window.google.accounts.oauth2.initTokenClient({
-      client_id: settings.clientId,
-      scope: DRIVE_SCOPE,
-      callback: async response => {
-        authorizationPending = false;
-        updateUtilityActions();
-        if (response?.error || !response?.access_token) {
-          setStatus('Google Drive authorization needed', 'Tap Refresh to try again.');
-          return;
-        }
-        saveCachedToken(response);
-        updateUtilityActions();
-        await refreshFromDrive();
-      },
-      error_callback: error => {
-        authorizationPending = false;
-        updateUtilityActions();
-        const type = String(error?.type || '');
-        setStatus('Google Drive connection not completed', type === 'popup_closed'
-          ? 'Google sign-in was closed. Tap Refresh when ready.'
-          : 'Google sign-in could not open. Tap Refresh again.');
-      }
-    });
-
-    // Only this direct Refresh-tap path may open a Google popup.
-    try { tokenClient.requestAccessToken({ prompt: '' }); }
-    catch (error) { authorizationPending = false; updateUtilityActions(); setStatus('Google Drive connection not completed', error.message); }
-  }
-
-  async function driveFetch(url, options = {}) {
-    accessToken = readCachedToken();
-    if (!accessToken) throw new Error('Google Drive authorization is needed. Tap Refresh to connect.');
-    const res = await fetch(url, {
-      ...options,
-      cache: 'no-store',
-      signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(90000)]) : AbortSignal.timeout(90000),
-      headers: { ...(options.headers || {}), Authorization: `Bearer ${accessToken}` }
-    });
-    if (res.status === 401) {
-      invalidateToken();
-      throw new Error('Google Drive authorization expired. Tap Refresh to reconnect.');
-    }
-    if (!res.ok) {
-      let detail = '';
-      try { detail = (await res.json())?.error?.message || ''; } catch {}
-      throw new Error(detail || `Drive request failed (${res.status}).`);
-    }
+    if (!res.ok) throw new Error('Drive request failed (' + res.status + '). Check the API key and folder sharing in Settings.');
     return res;
   }
 
-  async function listDriveFolder() {
-    const folderId = settings.folderId || DEFAULT_FOLDER_ID;
+  async function listDriveFolder(config = settings) {
+    const folderId = config.folderId;
     const result = [];
     let pageToken = '';
     const seenPages = new Set();
+    const seenIds = new Set();
     do {
       const q = encodeURIComponent(`'${folderId}' in parents and trashed=false`);
       const fields = encodeURIComponent('nextPageToken,incompleteSearch,files(id,name,mimeType,size,createdTime,modifiedTime)');
       const page = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
       const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=${fields}&pageSize=1000&orderBy=name${page}`;
-      const json = await (await driveFetch(url)).json();
-      if (json.incompleteSearch || !Array.isArray(json.files)) throw new Error('Drive returned an incomplete listing. Existing songs were kept.');
+      let json;
+      try { json = await (await driveFetch(url, {}, config)).json(); }
+      catch (_) { throw new Error('Drive listing could not be verified. Existing songs were kept. Check the API key and folder sharing.'); }
+      if (json?.incompleteSearch || !Array.isArray(json?.files) ||
+          json.files.some(file => !file || typeof file.id !== 'string' || !file.id || typeof file.name !== 'string' || !file.name) ||
+          (json.nextPageToken != null && typeof json.nextPageToken !== 'string')) {
+        throw new Error('Drive returned an incomplete listing. Existing songs were kept.');
+      }
+      for (const file of json.files) {
+        if (seenIds.has(file.id)) throw new Error('Drive returned duplicate files. Existing songs were kept.');
+        seenIds.add(file.id);
+      }
       result.push(...json.files);
       pageToken = json.nextPageToken || '';
       if (pageToken && seenPages.has(pageToken)) throw new Error('Drive returned a repeated page. Existing songs were kept.');
@@ -513,37 +449,48 @@
     if (changed) localStorage.setItem(CUSTOM_PLAYLISTS_KEY, JSON.stringify(custom));
   }
 
-  function refreshFromDrive() { return runDataOperation(refreshFromDriveNow); }
+  function autoSyncEligible() {
+    return libraryReady && navigator.onLine && document.visibilityState !== 'hidden' &&
+      els.audio.paused && !playbackLoading && (!wantsPlayback || els.audio.ended) && driveConfigured();
+  }
 
-  async function refreshFromDriveNow() {
-    if (!navigator.onLine) return alert('You are offline. Your downloaded songs are still available.');
-    if (!accessToken) {
-      requestTokenFromRefreshTap();
-      return;
-    }
+  function autoSyncIfDue(force = false) {
+    if (!autoSyncEligible() || syncPending || dataBusy) return;
+    if (!force && Date.now() - lastAutoSyncAttempt < AUTO_SYNC_INTERVAL_MS) return;
+    return refreshFromDrive(true);
+  }
 
+  function refreshFromDrive(automatic = false) {
+    if (syncPending || (automatic && !autoSyncEligible())) return;
+    if (!navigator.onLine) { if (!automatic) setStatus('Offline mode', statusDetail()); return; }
+    if (!driveConfigured()) { if (!automatic) setStatus('Drive setup required', 'Open Settings, then Advanced setup.'); return; }
+    syncPending = true;
+    lastAutoSyncAttempt = Date.now();
+    updateUtilityActions();
+    return runDataOperation(() => refreshFromDriveNow(automatic)).catch(() => {
+      setStatus('Drive update incomplete', 'Saved downloads were kept. Try Refresh again.');
+    }).finally(() => {
+      syncPending = false;
+      updateUtilityActions();
+      // Playback may have started while an idle sync was finishing. Restore
+      // the existing next-track preparation after the data lock is released.
+      if (wantsPlayback && !playbackLoading && !els.audio.paused) warmNextTrack();
+    });
+  }
+
+  async function refreshFromDriveNow(automatic = false) {
+    const config = settings;
+    const mayContinue = () => settings === config && navigator.onLine && (!automatic || autoSyncEligible());
+    if (!mayContinue() || !driveConfigured(config)) return;
     try {
       showProgress('Refreshing from Google Drive…');
-      const incoming = await listDriveFolder();
+      const incoming = await listDriveFolder(config);
       if (!incoming.length) throw new Error('Drive returned no songs. Nothing was changed.');
+      if (!mayContinue()) { showProgress(''); return; }
 
+      // Sync is additive: absence from a Drive listing is not authorization
+      // to delete downloaded audio, local library entries or collections.
       const oldMap = new Map(library.map(track => [track.id, track]));
-      const incomingIds = new Set(incoming.map(file => file.id));
-      const removedIds = library.filter(track => !incomingIds.has(track.id)).map(track => track.id);
-
-      const removed = [];
-      const failed = [];
-      for (const id of removedIds) {
-        try {
-          await audioDelete(id);
-          deleteLibraryTrack(id);
-          removed.push(id);
-        } catch (error) { failed.push(id); console.warn('Audio removal deferred; song and collections kept', id, error); }
-      }
-      cleanupCollections(removed);
-      queue = queue.filter(id => !removed.includes(id));
-      queueOrder = queueOrder.filter(id => !removed.includes(id));
-
       for (const file of incoming) {
         const old = oldMap.get(file.id);
         const nextModifiedTime = file.modifiedTime || old?.modifiedTime || null;
@@ -553,38 +500,27 @@
           name: file.name,
           title: cleanTitle(file.name),
           mimeType: file.mimeType,
-          size: Number(file.size || 0),
+          size: Number(file.size || old?.size || 0),
           createdTime: file.createdTime || old?.createdTime || null,
           modifiedTime: nextModifiedTime,
           metadata: sameRevision ? old?.metadata || null : null,
           metadataScanned: sameRevision ? !!old?.metadataScanned : false
         });
       }
-
       library = readLibrary();
       sortLibrary();
       saveLibrary();
       rebuildOfflineState();
-
-      if ((currentTrackId && removed.includes(currentTrackId)) || (pendingTrackId && removed.includes(pendingTrackId))) {
-        pausePlayback();
-        try { els.audio.pause(); } catch {}
-        releaseAudioSource();
-        currentTrackId = null;
-        els.player.classList.add('hidden');
-      }
-
       render();
-      if (failed.length) throw new Error(`Could not remove ${failed.length} deleted song(s). Their local entries and playlists were kept; Refresh retries them.`);
-      setStatus('Google Drive connected', statusDetail());
-      showProgress(removed.length
-        ? `Updated. ${incoming.length} songs in Drive; removed ${removed.length} deleted song${removed.length === 1 ? '' : 's'} from this device.`
-        : `Updated. ${incoming.length} songs in Drive.`);
-      setTimeout(() => showProgress(''), 2500);
+      // Download only files present in the verified listing. Previously saved
+      // files absent from it remain available, but are not fetched again.
+      const incomingIds = new Set(incoming.map(file => file.id));
+      await downloadTracksNow(library.filter(track => incomingIds.has(track.id)),
+        'Drive updated. Saved songs are available offline.', automatic, mayContinue);
+      if (!mayContinue()) showProgress('');
     } catch (error) {
-      console.error(error);
       showProgress('');
-      alert(error.message);
+      setStatus('Drive update incomplete', error.message);
     }
   }
 
@@ -607,12 +543,14 @@
   async function downloadTrack(track, quiet = false) {
     if (offlineIds.has(track.id)) return;
     if (!navigator.onLine) throw new Error('Connect to the internet to download songs.');
-    if (!accessToken) throw new Error('Tap Refresh first to connect Google Drive.');
+    if (!driveConfigured()) throw new Error('Open Settings and enter the Drive API key and folder ID.');
     if (!quiet) showProgress(`Downloading ${displayTitle(track)}…`);
 
     const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(track.id)}?alt=media`;
-    const response = await driveFetch(url);
+    const config = settings;
+    const response = await driveFetch(url, {}, config);
     const audioValue = await responseToAudioValue(response);
+    if (settings !== config) throw new Error('Drive setup changed. Saved downloads were kept.');
     const actualSize = audioValueSize(audioValue);
     const expectedSize = Number(track.size || 0);
     if (actualSize <= 0 || (expectedSize > 0 && actualSize !== expectedSize)) {
@@ -633,15 +571,18 @@
 
   function downloadTracks(tracks, doneMessage) { return runDataOperation(() => downloadTracksNow(tracks, doneMessage)); }
 
-  async function downloadTracksNow(tracks, doneMessage) {
+  async function downloadTracksNow(tracks, doneMessage, automatic = false, mayContinue = () => true) {
     const todo = tracks.filter(track => !offlineIds.has(track.id));
     if (!todo.length) {
+      setStatus('Google Drive connected', statusDetail());
       showProgress('Everything in this view is already downloaded.');
       setTimeout(() => showProgress(''), 1800);
       return;
     }
-    if (!navigator.onLine) return alert('Connect to the internet to download songs.');
-    if (!accessToken) return alert('Tap Refresh first to connect Google Drive.');
+    if (!navigator.onLine || !driveConfigured()) {
+      setStatus('Drive download unavailable', 'Connect to the internet and check Settings. Saved downloads were kept.');
+      return;
+    }
     if (navigator.storage?.persist) {
       try { await navigator.storage.persist(); } catch {}
     }
@@ -649,18 +590,19 @@
     try {
       const failures = [];
       for (let i = 0; i < todo.length; i++) {
+        if (!mayContinue()) { showProgress(''); return; }
         if (!library.some(track => track.id === todo[i].id)) continue;
         showProgress(`Downloading ${i + 1} of ${todo.length}: ${displayTitle(todo[i])}`);
         try { await downloadTrack(todo[i], true); } catch (error) { failures.push(error); }
       }
-      if (failures.length) throw new Error(`${failures.length} song(s) could not download. Saved downloads were kept. Try Download again. ${failures[0].message}`);
+      if (failures.length) throw new Error(`${failures.length} song(s) could not download. Saved downloads were kept. Try Refresh again.`);
       setStatus('Google Drive connected', statusDetail());
       showProgress(doneMessage || `Offline ready: ${offlineIds.size} songs • ${bytes(offlineBytes)}.`);
       setTimeout(() => showProgress(''), 2500);
     } catch (error) {
-      console.error(error);
       showProgress('');
-      alert(error.message);
+      setStatus('Drive download incomplete', error.message);
+      if (!automatic) alert(error.message);
     }
   }
 
@@ -824,18 +766,25 @@
     if (audioRowIsCurrent(track, cached)) {
       return { url: downloadedAudioUrl(track, cached.blob), offline: true, stale: false, blob: cached.blob };
     }
-    if (cached?.blob && (!navigator.onLine || !accessToken)) {
+    if (cached?.blob && (!navigator.onLine || !driveConfigured())) {
       return { url: downloadedAudioUrl(track, cached.blob), offline: true, stale: true, blob: cached.blob };
     }
     if (!navigator.onLine) throw new Error('This song is not downloaded. Connect to the internet or download it before the flight.');
-    if (!accessToken) throw new Error('Tap Refresh first to connect Google Drive.');
+    if (!driveConfigured()) throw new Error('Open Settings and enter the Drive API key and folder ID.');
 
     showProgress(`Loading ${displayTitle(track)} from Drive…`);
     const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(track.id)}?alt=media`;
-    const audioValue = await responseToAudioValue(await driveFetch(url, { signal }));
-    signal?.throwIfAborted();
-    showProgress('');
-    return { url: audioObjectUrl(audioValue), offline: false, stale: false, blob: audioValue };
+    try {
+      const audioValue = await responseToAudioValue(await driveFetch(url, { signal }));
+      signal?.throwIfAborted();
+      showProgress('');
+      return { url: audioObjectUrl(audioValue), offline: false, stale: false, blob: audioValue };
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (!cached?.blob) throw error;
+      showProgress('');
+      return { url: downloadedAudioUrl(track, cached.blob), offline: true, stale: true, blob: cached.blob };
+    }
   }
 
   function setCurrentArtwork(parsed) {
@@ -905,7 +854,7 @@
     entry.row.then(row => {
       if (prefetched !== entry || !row?.blob) return;
       const stale = !audioRowIsCurrent(library.find(track => track.id === id), row);
-      if (stale && navigator.onLine && accessToken) return;
+      if (stale && navigator.onLine && driveConfigured()) return;
       entry.source = {url:downloadedAudioUrl(library.find(track => track.id === id), row.blob),offline:true,stale,blob:row.blob};
       entry.artwork = window.MusicMetadata?.parse(row.blob, library.find(track => track.id === id)?.mimeType || '', true).catch(() => null);
       if (entry.artwork) entry.source.artwork = entry.artwork;
@@ -1430,18 +1379,28 @@
 
   function bindEvents() {
     els.settingsBtn.addEventListener('click', () => {
-      els.clientIdInput.value = settings.clientId || '';
+      els.apiKeyInput.value = settings.apiKey || '';
       els.folderIdInput.value = settings.folderId || DEFAULT_FOLDER_ID;
       els.settingsDialog.showModal();
     });
 
-    els.saveSettingsBtn.addEventListener('click', () => {
-      const previous = JSON.stringify(settings);
-      settings.clientId = els.clientIdInput.value.trim();
-      settings.folderId = els.folderIdInput.value.trim() || DEFAULT_FOLDER_ID;
+    els.saveSettingsBtn.addEventListener('click', event => {
+      if (dataBusy || syncPending) {
+        event.preventDefault();
+        setStatus('Drive update in progress', 'Save settings after the current update finishes.');
+        return;
+      }
+      const next = {apiKey: els.apiKeyInput.value.trim(), folderId: els.folderIdInput.value.trim()};
+      if ((next.apiKey || next.folderId) && !driveConfigured(next)) {
+        event.preventDefault();
+        setStatus('Drive setup required', 'Enter a valid API key and folder ID.');
+        alert('Enter a valid Drive API key and folder ID, or clear both fields.');
+        return;
+      }
+      settings = next;
       saveSettings();
-      if (JSON.stringify(settings) !== previous) invalidateToken();
-      setStatus('Drive setup saved', 'Tap Refresh to authorize Drive access.');
+      setStatus(driveConfigured() ? 'Drive setup saved' : 'Drive setup required', statusDetail());
+      if (driveConfigured()) autoSyncIfDue(true);
     });
 
     els.exportBackupBtn.addEventListener('click', backupModuleUnavailable);
@@ -1451,11 +1410,7 @@
       els.refreshBtn?.click();
     });
 
-    els.refreshBtn.addEventListener('click', () => {
-      accessToken = readCachedToken();
-      if (accessToken) refreshFromDrive();
-      else requestTokenFromRefreshTap();
-    });
+    els.refreshBtn.addEventListener('click', () => refreshFromDrive());
     els.downloadAllBtn.addEventListener('click', downloadAll);
     els.downloadViewBtn.addEventListener('click', downloadCurrentView);
     els.searchInput?.addEventListener('input', render);
@@ -1504,12 +1459,14 @@
       seekDragging = false;
     });
 
-    window.addEventListener('online', () => { accessToken = readCachedToken(); setStatus(accessToken ? 'Google Drive connected' : 'Online', statusDetail()); });
+    window.addEventListener('online', () => { setStatus(driveConfigured() ? 'Library ready' : 'Drive setup required', statusDetail()); autoSyncIfDue(true); });
     window.addEventListener('offline', () => setStatus('Offline mode', `${offlineIds.size} downloaded songs • ${bytes(offlineBytes)}`));
 
     installMediaControls();
     window.addEventListener('pageshow', installMediaControls);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) installMediaControls(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { installMediaControls(); autoSyncIfDue(); } });
+    window.addEventListener('pageshow', () => autoSyncIfDue());
+    setInterval(() => autoSyncIfDue(), AUTO_SYNC_INTERVAL_MS);
     els.audio.addEventListener('playing', installMediaControls);
   }
 
@@ -1552,8 +1509,9 @@
     restorePlaybackControls();
     updateBulkBar();
     updatePlayerFavoriteButton();
-    preloadGoogleIdentity();
+    migrateDriveSettings();
     await loadSavedLibrary();
+    libraryReady = true;
 
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('./sw.js').then(registration => {
@@ -1561,15 +1519,7 @@
       }).catch(error => console.warn('Service worker unavailable', error));
     }
 
-    // One-time recovery path: the old library lived in a historically large
-    // IndexedDB file. Do not open it. If the lightweight cache is empty and a
-    // still-valid token exists from the previous app version, rebuild silently
-    // from Drive. Otherwise the owner can do the same with one direct Refresh tap.
-    if (!library.length && accessToken && navigator.onLine) {
-      refreshFromDrive();
-    } else if (!library.length) {
-      setStatus('Library ready', navigator.onLine ? 'Tap Refresh to rebuild from Google Drive.' : 'Connect to the internet, then tap Refresh.');
-    }
+    autoSyncIfDue(true);
   }
 
   init().catch(error => {
