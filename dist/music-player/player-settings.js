@@ -99,7 +99,7 @@
       #settingsDialog.settings-clean .settings-row-value { color: var(--text); text-align: right; font-weight: 650; }
       #settingsDialog.settings-clean .settings-note { margin: 5px 0 0; }
       #settingsDialog.settings-clean .settings-storage-path {
-        margin-top: 4px; color: var(--muted); font-size: 13px; line-height: 1.4;
+        margin-top: 4px; color: var(--muted); font-size: 11px; line-height: 1.4;
       }
       #settingsDialog.settings-clean .settings-storage-actions { margin-top: 10px; }
       #settingsDialog.settings-clean .settings-storage-actions .button { width: 100%; }
@@ -356,7 +356,7 @@
   // Compatibility for earlier HTML; current HTML declares the UI module directly.
   if (!document.querySelector('script[data-playlist-enhancements]')) {
     const script = document.createElement('script');
-    script.src = './playlist-enhancements.js?v=8';
+    script.src = './playlist-enhancements.js?v=9';
     script.dataset.playlistEnhancements = '1';
     document.head.appendChild(script);
   }
