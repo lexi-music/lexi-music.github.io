@@ -65,8 +65,9 @@
   let currentArtworkMime = 'image/jpeg';
   let queue = [];
   let queueOrder = [];
-  let shuffle = true;
-  let repeatMode = 'all';
+  let shuffle = localStorage.getItem('musicPwaShuffle') !== 'false';
+  const savedRepeat = localStorage.getItem('musicPwaRepeatMode');
+  let repeatMode = ['off', 'all', 'one'].includes(savedRepeat) ? savedRepeat : 'all';
   let dialogTrackIds = [];
   let dialogMode = 'single';
   let seekDragging = false;
@@ -800,6 +801,7 @@
   function toggleShuffle() {
     clearPrefetch();
     shuffle = !shuffle;
+    localStorage.setItem('musicPwaShuffle', String(shuffle));
     els.shuffleBtn.setAttribute('aria-pressed', String(shuffle));
     if (!currentTrackId) return;
     if (shuffle) {
@@ -892,7 +894,7 @@
   }
 
   function warmNextTrack() {
-    if (dataBusy || !currentTrackId || !queue.length) return;
+    if (repeatMode === 'one' || dataBusy || !currentTrackId || !queue.length) return;
     const i = queue.indexOf(currentTrackId);
     const id = queue[i + 1] || (repeatMode === 'all' ? queue[0] : null);
     if (!id || id === currentTrackId || !offlineIds.has(id) || prefetched?.id === id) return;
@@ -972,6 +974,7 @@
       // Reuse the original user-authorized element. A prepared download must
       // request native playback in this Media Session callback, before UI work.
       playbackConfirmed = false;
+      els.audio.loop = repeatMode === 'one';
       els.audio.src = source.url;
       assigned = true;
       if (previousUrl !== source.url) retiredUrl = previousUrl;
@@ -1181,13 +1184,15 @@
 
   async function advanceTrack(direction, auto = false) {
     tracePlayback('transition-requested', {direction, auto});
+    if (auto && repeatMode === 'one') {
+      // Native looping should not emit ended. Treat an unexpected end as a
+      // repeat failure; never reload or fall through to the queue.
+      stopRepeatWithError();
+      return;
+    }
     queue = queue.filter(id => library.some(track => track.id === id));
     if (!queue.length) return;
     const anchor = pendingTrackId || currentTrackId;
-    if (auto && repeatMode === 'one') {
-      const result = await playTrack(anchor, true);
-      if (result !== false) return;
-    }
     const index = queue.indexOf(anchor);
     if (direction > 0 && index === queue.length - 1 && repeatMode === 'all' && shuffle && queue.length > 1) {
       queue = [anchor, ...shuffled(queue.filter(id => id !== anchor))];
@@ -1220,12 +1225,7 @@
     if (!Number.isFinite(duration) || duration < 4 ||
         duration - els.audio.currentTime > 0.65 || duration <= els.audio.currentTime ||
         continuousHandoffGeneration === playbackGeneration) return;
-    if (repeatMode === 'one') {
-      continuousHandoffGeneration = playbackGeneration;
-      tracePlayback('background-continuous-repeat-one');
-      els.audio.currentTime = 0;
-      return;
-    }
+    if (repeatMode === 'one') return;
     const index = queue.indexOf(currentTrackId);
     const id = index < 0 ? null : queue[index + 1] || (repeatMode === 'all' ? queue[0] : null);
     if (!id || id === currentTrackId || prefetched?.id !== id || !prefetched.source) {
@@ -1244,6 +1244,24 @@
     continuousHandoffGeneration = playbackGeneration;
     tracePlayback('background-continuous-handoff');
     nextTrack(true);
+  }
+
+  function stopRepeatWithError() {
+    tracePlayback('repeat-one-failed');
+    pausePlayback();
+    const message = 'Repeat-one playback stopped. Tap Play to retry this song.';
+    setStatus('Repeat-one playback failed', message);
+    els.nowStatus.textContent = message;
+    updatePlayButton();
+  }
+
+  function handleNaturalEnd() {
+    tracePlayback('natural-end');
+    if (!playbackLoading && wantsPlayback && els.audio.ended) return nextTrack(true);
+  }
+
+  function handleRepeatError() {
+    if (repeatMode === 'one' && !playbackLoading && wantsPlayback && currentTrackId) stopRepeatWithError();
   }
 
   function nextTrack(auto = false) { return advanceTrack(1, auto); }
@@ -1349,15 +1367,24 @@
   }
 
   function updateRepeatButton() {
+    els.audio.loop = repeatMode === 'one';
     const label = repeatMode === 'off' ? 'Off' : repeatMode === 'all' ? 'All' : '1';
     els.repeatBtn.textContent = `↻ ${label}`;
     els.repeatBtn.dataset.mode = repeatMode;
     els.repeatBtn.setAttribute('aria-label', repeatMode === 'off' ? 'Repeat off' : repeatMode === 'all' ? 'Repeat all' : 'Repeat one');
   }
 
+  function restorePlaybackControls() {
+    els.shuffleBtn.setAttribute('aria-pressed', String(shuffle));
+    updateRepeatButton();
+  }
+
   function cycleRepeat() {
     repeatMode = repeatMode === 'off' ? 'all' : repeatMode === 'all' ? 'one' : 'off';
+    localStorage.setItem('musicPwaRepeatMode', repeatMode);
     updateRepeatButton();
+    if (repeatMode === 'one') clearPrefetch();
+    else if (!playbackLoading) warmNextTrack();
   }
 
   function setupPlayerTimeline() {
@@ -1464,7 +1491,8 @@
 
     els.audio.addEventListener('play', updatePlayButton);
     els.audio.addEventListener('pause', () => { playbackConfirmed = false; updatePlayButton(); });
-    els.audio.addEventListener('ended', () => { tracePlayback('natural-end'); if (!playbackLoading && wantsPlayback && els.audio.ended) nextTrack(true); });
+    els.audio.addEventListener('ended', handleNaturalEnd);
+    els.audio.addEventListener('error', handleRepeatError);
     els.audio.addEventListener('timeupdate', () => {
       bridgeHiddenNaturalEnd();
       if (seekDragging || !Number.isFinite(els.audio.duration) || els.audio.duration <= 0) return;
@@ -1521,7 +1549,7 @@
     claimPlaybackSession();
     bindEvents();
     setupPlayerTimeline();
-    updateRepeatButton();
+    restorePlaybackControls();
     updateBulkBar();
     updatePlayerFavoriteButton();
     preloadGoogleIdentity();
