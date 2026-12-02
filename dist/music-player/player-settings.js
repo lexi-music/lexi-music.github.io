@@ -85,7 +85,7 @@
     style.textContent = `
       #settingsDialog.settings-clean {
         width: min(390px, calc(100% - 28px));
-        max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
+        max-height: calc(100dvh - 56px);
         padding: 16px;
       }
       #settingsDialog.settings-clean .dialog-title { margin-bottom: 8px; }
@@ -172,16 +172,6 @@
     `;
 
     const advanced = document.createElement('details');
-    const driveActions = document.createElement('div');
-    driveActions.className = 'backup-actions settings-drive-actions';
-    for (const id of ['refreshBtn','downloadAllBtn']) {
-      const button = document.getElementById(id);
-      if (!button) continue;
-      button.type = 'button';
-      driveActions.appendChild(button);
-      button.addEventListener('click', () => dialog.close());
-    }
-    driveSection.appendChild(driveActions);
     advanced.className = 'settings-section settings-advanced';
     const summary = document.createElement('summary');
     summary.textContent = 'Advanced setup';
@@ -356,7 +346,7 @@
   // Compatibility for earlier HTML; current HTML declares the UI module directly.
   if (!document.querySelector('script[data-playlist-enhancements]')) {
     const script = document.createElement('script');
-    script.src = './playlist-enhancements.js?v=9';
+    script.src = './playlist-enhancements.js?v=10';
     script.dataset.playlistEnhancements = '1';
     document.head.appendChild(script);
   }

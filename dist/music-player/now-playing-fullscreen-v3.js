@@ -25,8 +25,6 @@
     .player.expanded .now-playing-close { display:flex; }
     .now-playing-go { display:none; position:absolute; z-index:3; top:calc(env(safe-area-inset-top) + 8px); right:12px; min-height:42px; padding:0 12px; border:1px solid var(--border); border-radius:8px; background:#0b0b0c; color:var(--text); font-size:13px; }
     .player.expanded .now-playing-go { display:block; }
-    .player:not(.expanded) .primary-transport svg { width:23px; height:23px; }
-    .player:not(.expanded) #nextBtn svg { width:27px; height:27px; }
     .player.expanded .player-main { width:min(520px,100%); height:100%; min-height:0; margin:0 auto; display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) 88px 48px; align-items:center; justify-items:stretch; gap:0; cursor:default; position:relative; }
     .player.expanded .now-artwork-wrap { width:min(80vw,40dvh,330px); height:min(80vw,40dvh,330px); flex:none; margin:0; align-self:center; justify-self:auto; position:relative; left:50%; transform:translateX(-50%); border-radius:18px; box-shadow:0 18px 46px rgba(0,0,0,.34); }
     .player.expanded .now-artwork { object-position:50% 50%; }
@@ -39,14 +37,14 @@
     .player.expanded .player-action { width:42px; height:42px; font-size:22px; }
     .player.expanded .seek, .player.expanded .seek-times, .player.expanded .player-controls { width:min(520px,100%); }
     .player.expanded .seek { align-self:center; margin:0 auto; }
-    .player.expanded .seek-times { align-self:center; margin:0 auto; font-size:13px; }
+    .player.expanded .seek-times { align-self:center; margin:0 auto; font-size:11px; }
     .player.expanded .player-controls { height:82px; margin:0 auto; display:grid; grid-template-columns:44px 70px 76px 70px 44px; column-gap:5px; align-items:center; justify-content:center; }
     .player.expanded .player-controls::before { content:''; width:44px; height:1px; }
     .player.expanded .transport { width:70px; height:70px; padding:0; }
     .player.expanded #prevBtn svg, .player.expanded #nextBtn svg { width:43px; height:43px; }
     .player.expanded .primary-transport { width:76px; height:76px; }
     .player.expanded .primary-transport svg { width:33px; height:33px; }
-    .player.expanded .repeat { width:44px; min-width:44px; flex-basis:44px; min-height:30px; margin:0; padding:3px 0; font-size:11.5px; }
+    .player.expanded .repeat { width:44px; min-width:44px; flex-basis:44px; min-height:30px; margin:0; padding:3px 0; font-size:9.5px; }
     @media (max-height:650px) {
       .player.expanded { padding-top:calc(env(safe-area-inset-top) + 44px); grid-template-rows:minmax(0,1fr) 28px 20px 74px; }
       .player.expanded .player-main { grid-template-rows:minmax(0,1fr) 76px 42px; }
