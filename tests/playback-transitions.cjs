@@ -10,12 +10,12 @@ const deferred = () => {
 };
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-function harness({ nativeClock = false } = {}) {
+function harness({ nativeClock = false, preferences = [['musicPwaShuffle','false']] } = {}) {
   const timers = new Map(); let timerId = 0;
   const listeners = new Map();
-  const actions = {}, requests = [], prepared = [], traces = [], nodes = new Map(), storage = new Map();
+  const actions = {}, requests = [], prepared = [], traces = [], nodes = new Map(), storage = new Map(preferences);
   const audio = {
-    src: 'A.mp3', readyState: 4, error: null, paused: true, currentTime: 0,
+    src: 'A.mp3', readyState: 4, error: null, paused: true, currentTime: 0, loop: false,
     addEventListener(type, callback) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(callback); },
     removeEventListener(type, callback) { listeners.get(type)?.delete(callback); },
     pause() { this.paused = true; },
@@ -23,8 +23,8 @@ function harness({ nativeClock = false } = {}) {
   };
   function node(id) {
     if (!nodes.has(id)) nodes.set(id, {
-      textContent: '', classList: { add() {}, remove() {}, toggle() {} },
-      setAttribute() {}, addEventListener() {}
+      textContent: '', dataset: {}, attributes: {}, classList: { add() {}, remove() {}, toggle() {} },
+      setAttribute(name,value) { this.attributes[name]=value; }, addEventListener() {}
     });
     return nodes.get(id);
   }
@@ -50,7 +50,7 @@ function harness({ nativeClock = false } = {}) {
   assert(source.includes(marker));
   const hook = `
     library = ['A','B','C'].map(id => ({id, name:id}));
-    currentTrackId = 'A'; queue = ['A','B','C']; queueOrder = ['A','B','C']; shuffle = false;
+    currentTrackId = 'A'; queue = ['A','B','C']; queueOrder = ['A','B','C'];
     offlineIds = new Set(['A','B','C']);
     render = () => {};
     applyEmbeddedMetadata = async () => ({});
@@ -58,6 +58,9 @@ function harness({ nativeClock = false } = {}) {
     installMediaControls();
     // The fixture bypasses bindEvents(), so explicitly connect the real near-end handler.
     els.audio.addEventListener('timeupdate', bridgeHiddenNaturalEnd);
+    els.audio.addEventListener('ended', handleNaturalEnd);
+    els.audio.addEventListener('error', handleRepeatError);
+    restorePlaybackControls();
     window.testPlayer = {
       playTrack, resumePlayback, pausePlayback, toggleShuffle,
       queueSnapshot() { return [...queue]; },
@@ -68,7 +71,9 @@ function harness({ nativeClock = false } = {}) {
       source(fn) { sourceForTrack = fn; },
       prepare(id) { prefetched = {id, source:{url:id+'.mp3',offline:true,blob:new Blob(['audio'])}}; },
       warmed() { return prefetched?.id; },
-      repeat(mode) { repeatMode=mode; },
+      repeat(mode) { while(repeatMode!==mode) cycleRepeat(); },
+      cycleRepeat,
+      preferences() { return {shuffle,repeatMode}; },
       state() { return {currentTrackId, pendingTrackId, playbackLoading, wantsPlayback}; }
     };
     return;
@@ -76,7 +81,7 @@ function harness({ nativeClock = false } = {}) {
   vm.runInContext(source.replace(marker, hook + marker), context);
   const player = context.window.testPlayer;
   player.source(async track => { requests.push(track.id); return { url: track.id + '.mp3', offline: true, blob: new Blob(['audio']) }; });
-  return { player, audio, actions, requests, prepared, nodes, traces, context,
+  return { player, audio, actions, requests, prepared, nodes, traces, context, storage,
     emit(type) { for (const fn of [...(listeners.get(type) || [])]) fn(); },
     expire(ms) { for (const [id, timer] of [...timers]) { if (timer.ms === ms) { timers.delete(id); timer.fn(); } } }
   };
@@ -332,19 +337,73 @@ if (require.main === module) (async () => {
     h.actions.pause();h.emit('timeupdate');
     assert.equal(h.player.state().currentTrackId,'A','Pause must not trigger a delayed auto-skip');
   }
-  // Repeat-one must continue on the active element, without pause/ended or reloading.
+  // Repeat-one uses the native loop flag, not a once-per-generation seek.
   {
     const h=harness({nativeClock:true});
     const first=h.player.playTrack('A',true);await flush();
     h.audio.currentTime=.5;h.emit('timeupdate');await first;
+    h.player.prepare('B');
     h.player.repeat('one');h.context.document.hidden=true;h.audio.duration=106.5;
-    const oldSrc=h.audio.src;h.audio.currentTime=106.1;h.emit('timeupdate');
-    assert.equal(h.audio.currentTime,0);
-    assert.equal(h.audio.src,oldSrc);
-    assert.equal(h.player.state().currentTrackId,'A');
-    assert.equal(h.audio.paused,false);
+    assert.equal(h.audio.loop,true);
+    assert.equal(h.player.warmed(),undefined,'Repeat-one must not retain a different prepared track');
+    const oldSrc=h.audio.src, reads=h.requests.length;
+    for(let i=0;i<4;i++){
+      h.audio.currentTime=106.1;h.emit('timeupdate');
+      assert.equal(h.audio.currentTime,106.1,'Application must not seek before native loop');
+      assert.equal(h.audio.loop,true);
+      // Model the browser looping the original resource without an ended event.
+      h.audio.currentTime=0;h.emit('timeupdate');
+      h.audio.currentTime=.5;h.emit('timeupdate');
+      assert.equal(h.audio.src,oldSrc);
+      assert.equal(h.player.state().currentTrackId,'A');
+      assert.equal(h.audio.paused,false);
+    }
+    assert.equal(h.requests.length,reads,'No additional song reads during loops');
+    h.player.repeat('off');assert.equal(h.audio.loop,false);
+    h.player.repeat('all');assert.equal(h.audio.loop,false);
     h.actions.pause();
   }
+  // Unexpected ended or a native media error in repeat-one is a terminal
+  // repeat failure, not permission to read or start another song.
+  for(const event of ['ended','error']){
+    const h=harness({preferences:[['musicPwaRepeatMode','one'],['musicPwaShuffle','false']]});
+    await h.player.playTrack('A',true);
+    assert.equal(h.audio.loop,true,'Loop must be set at track start');
+    h.audio.ended=event==='ended';
+    h.audio.play=()=>Promise.reject(Error('native replay rejected'));
+    h.player.source(()=>{throw Error('No song read is allowed on repeat failure')});
+    const oldSrc=h.audio.src,reads=h.requests.length;
+    h.emit(event);await flush();
+    assert.equal(h.player.state().currentTrackId,'A');
+    assert.equal(h.audio.src,oldSrc);
+    assert.equal(h.audio.paused,true);
+    assert.equal(h.player.state().wantsPlayback,false);
+    assert.equal(h.requests.length,reads);
+    assert.equal(h.nodes.get('connectionLabel').textContent,'Repeat-one playback failed');
+  }
+  // A new session restores valid saved choices and safely defaults invalid ones.
+  {
+    const h=harness({preferences:[]});
+    assert.equal(h.player.preferences().shuffle,true);
+    assert.equal(h.player.preferences().repeatMode,'all');
+    h.player.toggleShuffle();h.player.cycleRepeat();
+    const restored=harness({preferences:[...h.storage]});
+    assert.equal(restored.player.preferences().shuffle,false);
+    assert.equal(restored.player.preferences().repeatMode,'one');
+    assert.equal(restored.audio.loop,true);
+    assert.equal(restored.nodes.get('shuffleBtn').attributes['aria-pressed'],'false');
+    assert.equal(restored.nodes.get('repeatBtn').dataset.mode,'one');
+    const invalid=harness({preferences:[['musicPwaRepeatMode','invalid'],['musicPwaShuffle','invalid']]});
+    assert.equal(invalid.player.preferences().repeatMode,'all');
+    assert.equal(invalid.player.preferences().shuffle,true);
+    assert.equal(invalid.audio.loop,false);
+    await restored.player.playTrack('B',true);
+    assert.equal(restored.audio.loop,true);
+    await restored.actions.nexttrack();
+    assert.equal(restored.player.state().currentTrackId,'C','Explicit Next still works in repeat-one');
+    assert.equal(restored.audio.loop,true);
+  }
+  console.log('PASS: four native loops without seek/reload, repeat failure stops, explicit Next, saved settings and startup restore');
   // Already-stalled hidden native start: user Next uses the stored blob in the
   // same player generation, not the service-worker URL or a second play loop.
   {

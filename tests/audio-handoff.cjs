@@ -23,10 +23,10 @@ const {harness,flush}=require('./playback-transitions.cjs');
  h.audio.play=()=>{h.audio.paused=false;return Promise.resolve()};const latest=h.actions.nexttrack();
  h.audio.currentTime=.5;h.emit('timeupdate');await Promise.all([stale,latest]);
  assert.equal(h.player.state().currentTrackId,'C');assert.equal(h.audio.paused,false);
- // Natural repeat invokes the same single-player path.
+ // Starting another track in repeat-one retains the native loop flag.
  h.player.repeat('one');h.player.prepare('C');const repeat=h.player.playTrack('C',true);
  h.audio.currentTime=.5;h.emit('timeupdate');await repeat;
- assert.equal(h.audio.src,'C.mp3');
+ assert.equal(h.audio.src,'C.mp3');assert.equal(h.audio.loop,true);
  const failed=harness({nativeClock:true});failed.audio.play=()=>Promise.reject(Error('native rejection'));
  assert.equal(await failed.player.playTrack('B',true),false);assert.equal(failed.audio.paused,true);
  assert.equal(failed.player.state().playbackLoading,false);
