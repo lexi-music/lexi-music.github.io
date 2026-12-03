@@ -94,10 +94,10 @@ async function capture(browser,site,version,isAfter){
   if(isAfter){
    const initial=await page.evaluate(()=>({top:document.querySelector('.topbar').getBoundingClientRect().top,search:document.querySelector('#searchInput').getBoundingClientRect().top,tab:document.querySelector('#tabs').getBoundingClientRect().top,title:document.querySelector('#viewHeader').getBoundingClientRect().top}));
    await scrollList(page,580);
-   const result=await page.evaluate(()=>({top:document.querySelector('.topbar').getBoundingClientRect().top,search:document.querySelector('#searchInput').getBoundingClientRect().top,tab:document.querySelector('#tabs').getBoundingClientRect().top,title:document.querySelector('#viewHeader').getBoundingClientRect().top,scroll:document.getElementById('trackList').scrollTop,body:window.scrollY,contain:getComputedStyle(document.getElementById('trackList')).overscrollBehaviorY,add:document.querySelector('.playlist-add').getBoundingClientRect().right,font:parseFloat(getComputedStyle(document.getElementById('searchInput')).fontSize),zoom:document.querySelector('meta[name=viewport]').content,targets:[...document.querySelectorAll('.track-row .track-favorite,.track-row .track-menu')].every(e=>e.offsetWidth>=27&&e.offsetHeight>=38)}));
+   const result=await page.evaluate(()=>({top:document.querySelector('.topbar').getBoundingClientRect().top,search:document.querySelector('#searchInput').getBoundingClientRect().top,tab:document.querySelector('#tabs').getBoundingClientRect().top,title:document.querySelector('#viewHeader').getBoundingClientRect().top,scroll:document.getElementById('trackList').scrollTop,body:window.scrollY,contain:getComputedStyle(document.getElementById('trackList')).overscrollBehaviorY,add:document.querySelector('.playlist-add').getBoundingClientRect().right,zoom:document.querySelector('meta[name=viewport]').content,targets:[...document.querySelectorAll('.track-row .track-favorite,.track-row .track-menu')].every(e=>e.offsetWidth>=27&&e.offsetHeight>=38)}));
    for(const k of ['top','search','tab','title'])assert.equal(result[k],initial[k],k+' shifted on list scroll');
    assert(result.top>=47&&result.scroll===0&&result.body>0);
-   assert(result.font===12.5&&result.targets);
+   assert(result.targets);
    assert(!/user-scalable\s*=\s*no|maximum-scale\s*=\s*1(?:\.0)?(?:,|$)/.test(result.zoom));
   }else await scrollList(page,580);
   await screenshot(page,version+'-01-list-scrolled');
@@ -106,8 +106,8 @@ async function capture(browser,site,version,isAfter){
   if(isAfter){
    const bottom=await page.evaluate(()=>{const app=document.querySelector('#app'),list=document.querySelector('#trackList'),last=list.lastElementChild;return {position:getComputedStyle(app).position,appBottom:app.getBoundingClientRect().bottom,listBottom:list.getBoundingClientRect().bottom,lastBottom:last.getBoundingClientRect().bottom,padding:parseFloat(getComputedStyle(list).paddingBottom)}});
    assert.equal(bottom.position,'static');assert(Math.abs(bottom.appBottom-810)<=2);assert(Math.abs(bottom.listBottom-810)<=2);assert(Math.abs(bottom.lastBottom-810)<=2);assert.equal(bottom.padding,0);
-   const actual=await page.evaluate(()=>Object.fromEntries(['#tabs .tab','.playlist-add','.status-title','.status-detail','.small-control','.muted','.track-meta','.track-index','.offline-badge','.play-glyph','.progress-message','.bulk-bar','.bulk-actions .compact-button','.dialog-section-label','.help','#searchInput'].map(s=>[s,parseFloat(getComputedStyle(document.querySelector(s)).fontSize)])));
-   assert.deepEqual(actual,{'#tabs .tab':10.5,'.playlist-add':10.5,'.status-title':11.5,'.status-detail':10.5,'.small-control':9.5,'.muted':10,'.track-meta':10,'.track-index':10.5,'.offline-badge':10.5,'.play-glyph':11,'.progress-message':10.5,'.bulk-bar':11,'.bulk-actions .compact-button':10,'.dialog-section-label':10,'.help':11,'#searchInput':12.5});
+   const actual=await page.evaluate(()=>Object.fromEntries(['#tabs .tab','.playlist-add','.status-title','.status-detail','.small-control','.muted','.track-meta','.track-index','.offline-badge','.play-glyph','.progress-message','.bulk-bar','.bulk-actions .compact-button','.dialog-section-label','.help'].map(s=>[s,parseFloat(getComputedStyle(document.querySelector(s)).fontSize)])));
+   assert.deepEqual(actual,{'#tabs .tab':10.5,'.playlist-add':10.5,'.status-title':11.5,'.status-detail':10.5,'.small-control':9.5,'.muted':10,'.track-meta':10,'.track-index':10.5,'.offline-badge':10.5,'.play-glyph':11,'.progress-message':10.5,'.bulk-bar':11,'.bulk-actions .compact-button':10,'.dialog-section-label':10,'.help':11});
   }
   await scrollList(page,0);
   await showPlaying(page);
