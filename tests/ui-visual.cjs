@@ -76,9 +76,21 @@ async function showPlaying(page){
  await page.locator('.track-row[data-id="'+id(8)+'"] .track-body').click();
  await page.waitForFunction(()=>{const a=document.getElementById('audio');return !a.paused&&a.currentTime>0.1&&document.querySelector('#player:not(.hidden)')});
 }
+let baselineRowMetrics;
 async function capture(browser,site,version,isAfter){
  const {context,page,errors,dialogs}=await setup(browser,site);
  try{
+  const metrics=await page.evaluate(()=>Array.from(document.querySelectorAll('.track-row')).map(row=>{
+   const body=row.querySelector('.track-body'),meta=row.querySelector('.track-meta'),title=row.querySelector('.track-title'),style=getComputedStyle(row),bs=getComputedStyle(body);
+   return {id:row.dataset.id,height:row.getBoundingClientRect().height,minHeight:style.minHeight,marginTop:style.marginTop,marginBottom:style.marginBottom,paddingTop:bs.paddingTop,paddingBottom:bs.paddingBottom,title:getComputedStyle(title).fontSize,meta:getComputedStyle(meta).fontSize};
+  }));
+  if(isAfter){
+   assert.deepEqual(metrics,baselineRowMetrics,'Song row geometry changed');
+   assert(metrics.every(r=>r.minHeight==='46px'&&r.paddingTop==='4px'&&r.paddingBottom==='4px'));
+   assert.equal(await page.locator('.search-row').count(),0);
+   assert.equal(await page.locator('#searchInput').isVisible(),false);
+   console.log('PASS: '+metrics.length+' rendered song rows have identical height, margins, padding and typography to previous release; heights '+[...new Set(metrics.map(r=>r.height))].join(', ')+' px; search bar absent');
+  }else baselineRowMetrics=metrics;
   if(isAfter){
    const initial=await page.evaluate(()=>({top:document.querySelector('.topbar').getBoundingClientRect().top,search:document.querySelector('#searchInput').getBoundingClientRect().top,tab:document.querySelector('#tabs').getBoundingClientRect().top,title:document.querySelector('#viewHeader').getBoundingClientRect().top}));
    await scrollList(page,580);
@@ -137,7 +149,7 @@ async function capture(browser,site,version,isAfter){
    const header=await page.locator('#libraryChrome').boundingBox(), player=await page.locator('#player').boundingBox();assert(row.y>=header.y+header.height-1&&row.y+row.height<=player.y+1);
    // Current song outside the selected view and behind a search filter.
    await page.locator('.tab[data-view="BOSSA"]').click();
-   await page.locator('#searchInput').fill('not a match');
+   await page.evaluate(()=>{const input=document.getElementById('searchInput');input.value='not a match';input.dispatchEvent(new Event('input',{bubbles:true}));});
    await page.locator('#nowTitle').click();
    await page.locator('#goToCurrentSongBtn').click();
    await page.waitForFunction(()=>document.querySelector('.tab[data-view="ALL"].active')&&document.querySelector('.track-row.playing'));
@@ -150,10 +162,10 @@ async function capture(browser,site,version,isAfter){
   if(isAfter){assert.equal(await page.locator('.settings-storage-path').evaluate(e=>parseFloat(getComputedStyle(e).fontSize)),11);assert(await page.locator('#statusCard #refreshBtn').isVisible());assert(await page.locator('#statusCard #downloadAllBtn').isVisible());const b=await page.locator('#settingsDialog').boundingBox();assert(b.y>=0);assert(b.y+b.height<=844)}
   await screenshot(page,version+'-04-settings');
   await page.locator('#settingsDialog button[value="cancel"]').click();
-  await page.locator('#searchInput').focus();
-  await screenshot(page,version+'-05-search-focused');
+  await scrollList(page,0);
+  await screenshot(page,version+'-05-library-top');
   if(isAfter){
-   await page.locator('#searchInput').fill('');
+   assert.equal(await page.locator('#searchInput').inputValue(),'');
    await page.locator('#playBtn').click();
    await page.locator('.tab[data-view="ALL"]').click();
    // A single new favorite goes first; previously saved entries are stable.
@@ -237,11 +249,11 @@ async function fullscreenScrolled(browser,site,label,layoutOnly=false) {
 (async()=>{
  const sites=await Promise.all([server(before),server(after)]),browser=await chromium.launch({headless:true});
  try{
-  await capture(browser,sites[0],'before-v1.17',false);
-  await capture(browser,sites[1],'after-v1.18',true);
-  await fullscreenScrolled(browser,sites[1],'chromium-v1.18');
+  await capture(browser,sites[0],'before-v1.18',false);
+  await capture(browser,sites[1],'after-v1.19',true);
+  await fullscreenScrolled(browser,sites[1],'chromium-v1.19');
   const wk=await webkit.launch({headless:true});
-  try{await fullscreenScrolled(wk,sites[1],'webkit-v1.18',true)}finally{await wk.close()}
+  try{await fullscreenScrolled(wk,sites[1],'webkit-v1.19',true)}finally{await wk.close()}
   const pngs=fs.readdirSync(output).filter(f=>f.endsWith('.png'));
   assert.equal(pngs.length,18);
   for(const name of pngs){const png=fs.readFileSync(path.join(output,name));assert.equal(png.readUInt32BE(16),390);assert.equal(png.readUInt32BE(20),844)}
