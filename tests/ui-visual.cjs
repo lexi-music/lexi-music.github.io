@@ -76,16 +76,28 @@ async function showPlaying(page){
  await page.locator('.track-row[data-id="'+id(8)+'"] .track-body').click();
  await page.waitForFunction(()=>{const a=document.getElementById('audio');return !a.paused&&a.currentTime>0.1&&document.querySelector('#player:not(.hidden)')});
 }
+let baselineRowMetrics;
 async function capture(browser,site,version,isAfter){
  const {context,page,errors,dialogs}=await setup(browser,site);
  try{
+  const metrics=await page.evaluate(()=>Array.from(document.querySelectorAll('.track-row')).map(row=>{
+   const body=row.querySelector('.track-body'),meta=row.querySelector('.track-meta'),title=row.querySelector('.track-title'),style=getComputedStyle(row),bs=getComputedStyle(body);
+   return {id:row.dataset.id,height:row.getBoundingClientRect().height,minHeight:style.minHeight,marginTop:style.marginTop,marginBottom:style.marginBottom,paddingTop:bs.paddingTop,paddingBottom:bs.paddingBottom,title:getComputedStyle(title).fontSize,meta:getComputedStyle(meta).fontSize};
+  }));
+  if(isAfter){
+   assert.deepEqual(metrics,baselineRowMetrics,'Song row geometry changed');
+   assert(metrics.every(r=>r.minHeight==='46px'&&r.paddingTop==='4px'&&r.paddingBottom==='4px'));
+   assert.equal(await page.locator('.search-row').count(),0);
+   assert.equal(await page.locator('#searchInput').isVisible(),false);
+   console.log('PASS: '+metrics.length+' rendered song rows have identical height, margins, padding and typography to previous release; heights '+[...new Set(metrics.map(r=>r.height))].join(', ')+' px; search bar absent');
+  }else baselineRowMetrics=metrics;
   if(isAfter){
    const initial=await page.evaluate(()=>({top:document.querySelector('.topbar').getBoundingClientRect().top,search:document.querySelector('#searchInput').getBoundingClientRect().top,tab:document.querySelector('#tabs').getBoundingClientRect().top,title:document.querySelector('#viewHeader').getBoundingClientRect().top}));
    await scrollList(page,580);
-   const result=await page.evaluate(()=>({top:document.querySelector('.topbar').getBoundingClientRect().top,search:document.querySelector('#searchInput').getBoundingClientRect().top,tab:document.querySelector('#tabs').getBoundingClientRect().top,title:document.querySelector('#viewHeader').getBoundingClientRect().top,scroll:document.getElementById('trackList').scrollTop,body:window.scrollY,contain:getComputedStyle(document.getElementById('trackList')).overscrollBehaviorY,add:document.querySelector('.playlist-add').getBoundingClientRect().right,font:parseFloat(getComputedStyle(document.getElementById('searchInput')).fontSize),zoom:document.querySelector('meta[name=viewport]').content,targets:[...document.querySelectorAll('.track-row .track-favorite,.track-row .track-menu')].every(e=>e.offsetWidth>=27&&e.offsetHeight>=38)}));
+   const result=await page.evaluate(()=>({top:document.querySelector('.topbar').getBoundingClientRect().top,search:document.querySelector('#searchInput').getBoundingClientRect().top,tab:document.querySelector('#tabs').getBoundingClientRect().top,title:document.querySelector('#viewHeader').getBoundingClientRect().top,scroll:document.getElementById('trackList').scrollTop,body:window.scrollY,contain:getComputedStyle(document.getElementById('trackList')).overscrollBehaviorY,add:document.querySelector('.playlist-add').getBoundingClientRect().right,zoom:document.querySelector('meta[name=viewport]').content,targets:[...document.querySelectorAll('.track-row .track-favorite,.track-row .track-menu')].every(e=>e.offsetWidth>=27&&e.offsetHeight>=38)}));
    for(const k of ['top','search','tab','title'])assert.equal(result[k],initial[k],k+' shifted on list scroll');
-   assert(result.top>=47&&result.scroll===0&&result.body>0);
-   assert(result.font===12.5&&result.targets);
+   assert(result.top>=47&&result.scroll>0&&result.body===0&&result.contain==='contain');
+   assert(result.targets);
    assert(!/user-scalable\s*=\s*no|maximum-scale\s*=\s*1(?:\.0)?(?:,|$)/.test(result.zoom));
   }else await scrollList(page,580);
   await screenshot(page,version+'-01-list-scrolled');
@@ -93,9 +105,9 @@ async function capture(browser,site,version,isAfter){
   await screenshot(page,version+'-06-list-bottom-no-player');
   if(isAfter){
    const bottom=await page.evaluate(()=>{const app=document.querySelector('#app'),list=document.querySelector('#trackList'),last=list.lastElementChild;return {position:getComputedStyle(app).position,appBottom:app.getBoundingClientRect().bottom,listBottom:list.getBoundingClientRect().bottom,lastBottom:last.getBoundingClientRect().bottom,padding:parseFloat(getComputedStyle(list).paddingBottom)}});
-   assert.equal(bottom.position,'static');assert(Math.abs(bottom.appBottom-810)<=2);assert(Math.abs(bottom.listBottom-810)<=2);assert(Math.abs(bottom.lastBottom-810)<=2);assert.equal(bottom.padding,0);
-   const actual=await page.evaluate(()=>Object.fromEntries(['#tabs .tab','.playlist-add','.status-title','.status-detail','.small-control','.muted','.track-meta','.track-index','.offline-badge','.play-glyph','.progress-message','.bulk-bar','.bulk-actions .compact-button','.dialog-section-label','.help','#searchInput'].map(s=>[s,parseFloat(getComputedStyle(document.querySelector(s)).fontSize)])));
-   assert.deepEqual(actual,{'#tabs .tab':10.5,'.playlist-add':10.5,'.status-title':11.5,'.status-detail':10.5,'.small-control':9.5,'.muted':10,'.track-meta':10,'.track-index':10.5,'.offline-badge':10.5,'.play-glyph':11,'.progress-message':10.5,'.bulk-bar':11,'.bulk-actions .compact-button':10,'.dialog-section-label':10,'.help':11,'#searchInput':12.5});
+   assert.equal(bottom.position,'static');assert(Math.abs(bottom.listBottom-844)<=1);assert(Math.abs(bottom.lastBottom-810)<=2);assert.equal(bottom.padding,34);
+   const actual=await page.evaluate(()=>Object.fromEntries(['#tabs .tab','.playlist-add','.status-title','.status-detail','.small-control','.muted','.track-meta','.track-index','.offline-badge','.play-glyph','.progress-message','.bulk-bar','.bulk-actions .compact-button','.dialog-section-label','.help'].map(s=>[s,parseFloat(getComputedStyle(document.querySelector(s)).fontSize)])));
+   assert.deepEqual(actual,{'#tabs .tab':10.5,'.playlist-add':10.5,'.status-title':11.5,'.status-detail':10.5,'.small-control':9.5,'.muted':10,'.track-meta':10,'.track-index':10.5,'.offline-badge':10.5,'.play-glyph':11,'.progress-message':10.5,'.bulk-bar':11,'.bulk-actions .compact-button':10,'.dialog-section-label':10,'.help':11});
   }
   await scrollList(page,0);
   await showPlaying(page);
@@ -137,7 +149,7 @@ async function capture(browser,site,version,isAfter){
    const header=await page.locator('#libraryChrome').boundingBox(), player=await page.locator('#player').boundingBox();assert(row.y>=header.y+header.height-1&&row.y+row.height<=player.y+1);
    // Current song outside the selected view and behind a search filter.
    await page.locator('.tab[data-view="BOSSA"]').click();
-   await page.locator('#searchInput').fill('not a match');
+   await page.evaluate(()=>{const input=document.getElementById('searchInput');input.value='not a match';input.dispatchEvent(new Event('input',{bubbles:true}));});
    await page.locator('#nowTitle').click();
    await page.locator('#goToCurrentSongBtn').click();
    await page.waitForFunction(()=>document.querySelector('.tab[data-view="ALL"].active')&&document.querySelector('.track-row.playing'));
@@ -150,10 +162,10 @@ async function capture(browser,site,version,isAfter){
   if(isAfter){assert.equal(await page.locator('.settings-storage-path').evaluate(e=>parseFloat(getComputedStyle(e).fontSize)),11);assert(await page.locator('#statusCard #refreshBtn').isVisible());assert(await page.locator('#statusCard #downloadAllBtn').isVisible());const b=await page.locator('#settingsDialog').boundingBox();assert(b.y>=0);assert(b.y+b.height<=844)}
   await screenshot(page,version+'-04-settings');
   await page.locator('#settingsDialog button[value="cancel"]').click();
-  await page.locator('#searchInput').focus();
-  await screenshot(page,version+'-05-search-focused');
+  await scrollList(page,0);
+  await screenshot(page,version+'-05-library-top');
   if(isAfter){
-   await page.locator('#searchInput').fill('');
+   assert.equal(await page.locator('#searchInput').inputValue(),'');
    await page.locator('#playBtn').click();
    await page.locator('.tab[data-view="ALL"]').click();
    // A single new favorite goes first; previously saved entries are stable.
@@ -210,8 +222,10 @@ async function fullscreenScrolled(browser,site,label,layoutOnly=false) {
    await page.waitForSelector('#player:not(.hidden)');
   }else await showPlaying(page);
   await scrollList(page,100000);
-  const saved=await page.evaluate(()=>window.scrollY);
-  assert(saved>400, label+' must start with a deeply scrolled document');
+  const saved=await page.evaluate(()=>document.getElementById('trackList').scrollTop);
+  assert(saved>400, label+' must start with a deeply scrolled song list');
+  const normal=await page.evaluate(()=>{const l=document.getElementById('trackList'),p=document.getElementById('player'),h=document.getElementById('libraryChrome');return {root:window.scrollY,body:getComputedStyle(document.body).position,top:l.getBoundingClientRect().top,headerBottom:h.getBoundingClientRect().bottom,listBottom:l.getBoundingClientRect().bottom,lastBottom:l.lastElementChild.getBoundingClientRect().bottom,playerTop:p.getBoundingClientRect().top,playerBottom:p.getBoundingClientRect().bottom}});
+  assert.equal(normal.root,0);assert.notEqual(normal.body,'fixed');assert(Math.abs(normal.top-normal.headerBottom)<=1);assert(Math.abs(normal.listBottom-normal.playerTop)<=1);assert(Math.abs(normal.lastBottom-normal.playerTop)<=2);assert(Math.abs(normal.playerBottom-844)<=1);
   await page.locator('#nowTitle').click();
   await page.waitForSelector('#player.expanded');
   const bounds=()=>page.evaluate(()=>{
@@ -224,7 +238,7 @@ async function fullscreenScrolled(browser,site,label,layoutOnly=false) {
   await page.waitForTimeout(100);await check();
   await screenshot(page,label+'-fullscreen-from-bottom');
   await page.locator('#nowPlayingCloseBtnV3').click();
-  await page.waitForFunction(y=>Math.abs(window.scrollY-y)<=2,saved);
+  await page.waitForFunction(y=>Math.abs(document.getElementById('trackList').scrollTop-y)<=2&&window.scrollY===0,saved);
   assert(await page.locator('#app').isVisible());
   await screenshot(page,label+'-restored-list-position');
   await page.locator('#nowTitle').click();await check();
@@ -237,14 +251,14 @@ async function fullscreenScrolled(browser,site,label,layoutOnly=false) {
 (async()=>{
  const sites=await Promise.all([server(before),server(after)]),browser=await chromium.launch({headless:true});
  try{
-  await capture(browser,sites[0],'before-v1.17',false);
-  await capture(browser,sites[1],'after-v1.18',true);
-  await fullscreenScrolled(browser,sites[1],'chromium-v1.18');
+  await capture(browser,sites[0],'before-v1.18',false);
+  await capture(browser,sites[1],'after-v1.19',true);
+  await fullscreenScrolled(browser,sites[1],'chromium-v1.19');
   const wk=await webkit.launch({headless:true});
-  try{await fullscreenScrolled(wk,sites[1],'webkit-v1.18',true)}finally{await wk.close()}
+  try{await fullscreenScrolled(wk,sites[1],'webkit-v1.19',true)}finally{await wk.close()}
   const pngs=fs.readdirSync(output).filter(f=>f.endsWith('.png'));
   assert.equal(pngs.length,18);
   for(const name of pngs){const png=fs.readFileSync(path.join(output,name));assert.equal(png.readUInt32BE(16),390);assert.equal(png.readUInt32BE(20),844)}
-  console.log('PASS: 18 actual-browser screenshots at 390x844; original typography and controls, sticky header on document scroll, last song above safe-area or fixed player, no duplicate bottom padding; prior UI, playlist and manual order regressions');
+  console.log('PASS: 18 actual-browser screenshots at 390x844; original typography and controls, stationary header, only song list scrolls, last song above safe-area or fixed player, no duplicate bottom padding; prior UI, playlist and manual order regressions');
  }finally{await browser.close();await Promise.all(sites.map(s=>s.close()))}
 })().catch(e=>{console.error(e);process.exitCode=1});

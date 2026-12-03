@@ -90,10 +90,11 @@
   const playIconObserver = playBtn ? new MutationObserver(() => requestAnimationFrame(syncPlayIcon)) : null;
   playIconObserver?.observe(playBtn, { childList:true, characterData:true, subtree:true });
 
+  const list = document.getElementById('trackList');
   let returnScrollY = 0;
   function openFullscreen() {
     if (player.classList.contains('hidden') || player.classList.contains('expanded')) return;
-    returnScrollY = window.scrollY;
+    returnScrollY = list ? list.scrollTop : window.scrollY;
     window.scrollTo(0, 0);
     document.documentElement.classList.add('now-playing-expanded');
     document.body.classList.add('now-playing-expanded');
@@ -106,7 +107,8 @@
     document.documentElement.classList.remove('now-playing-expanded');
     const chrome = document.getElementById('libraryChrome');
     if (chrome) document.documentElement.style.setProperty('--chrome-height', chrome.getBoundingClientRect().height + 'px');
-    window.scrollTo(0, returnScrollY);
+    if (list) list.scrollTop = returnScrollY;
+    else window.scrollTo(0, returnScrollY);
   }
   playerMain.addEventListener('click', event => { if (player.classList.contains('expanded')) return; if (event.target.closest('button,input,a,[role="button"]')) return; openFullscreen(); });
   goButton.addEventListener('click', () => {
