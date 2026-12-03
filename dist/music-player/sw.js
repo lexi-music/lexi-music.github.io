@@ -2,7 +2,7 @@
 importScripts('./offline-audio.js?v=1');
 const CACHE_PREFIX = 'music-shell-';
 const CACHE = 'music-shell-v114-release-v1.19';
-const SHELL = ['./full-test-loader.js?v=27', './icon.png', './lexi-music-icon.png?v=1', './audio-deck.js?v=4', './offline-audio.js?v=1', './playback-diagnostics.js?v=11', './media-session-next-guard.js?v=1', './', './styles.css?v=25', './app-player.js?v=20', './ios-background-stall-recovery.js?v=4', './audio-storage-player.js?v=1', './metadata.js?v=1', './player-settings.js?v=7', './playlist-enhancements.js?v=10', './now-playing-fullscreen-v3.js?v=5', './manifest.json?v=3', './reset.html'];
+const SHELL = ['./full-test-loader.js?v=28', './icon.png', './lexi-music-icon.png?v=1', './audio-deck.js?v=4', './offline-audio.js?v=1', './playback-diagnostics.js?v=11', './media-session-next-guard.js?v=1', './', './styles.css?v=26', './app-player.js?v=20', './ios-background-stall-recovery.js?v=4', './audio-storage-player.js?v=1', './metadata.js?v=1', './player-settings.js?v=7', './playlist-enhancements.js?v=10', './now-playing-fullscreen-v3.js?v=6', './manifest.json?v=3', './reset.html'];
 function navigationResponse(response) {
   if (!response.redirected) return response;
   const headers = new Headers(response.headers);
@@ -11,7 +11,7 @@ function navigationResponse(response) {
   return new Response(response.body, {status: response.status, statusText: response.statusText, headers});
 }
 const ALIASES = {
-  'full-test-loader.js': './full-test-loader.js?v=27',
+  'full-test-loader.js': './full-test-loader.js?v=28',
   'audio-deck.js': './audio-deck.js?v=4',
   'playback-diagnostics.js': './playback-diagnostics.js?v=11',
   'media-session-next-guard.js': './media-session-next-guard.js?v=1',
@@ -23,9 +23,9 @@ const ALIASES = {
   'player-settings.js': './player-settings.js?v=7',
   'player-ui.js': './player-settings.js?v=7',
   'playlist-enhancements.js': './playlist-enhancements.js?v=10',
-  'now-playing-fullscreen-v3.js': './now-playing-fullscreen-v3.js?v=5',
+  'now-playing-fullscreen-v3.js': './now-playing-fullscreen-v3.js?v=6',
   'metadata.js': './metadata.js?v=1',
-  'styles.css': './styles.css?v=25',
+  'styles.css': './styles.css?v=26',
   'manifest.json': './manifest.json?v=3'
 };
 self.addEventListener('install', event => {

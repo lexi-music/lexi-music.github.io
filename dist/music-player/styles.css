@@ -346,9 +346,19 @@ h2 { font-size: 15.5px; margin: 0 0 2px; letter-spacing: -.01em; }
 .brand-music { font-size: 19px; font-weight: 700; line-height: 1.05; }
 
 
-/* Normal document scrolling with a stationary header and original fixed player. */
-html { scroll-padding-top:var(--chrome-height, 0px); scroll-padding-bottom:var(--bottom-reserve, env(safe-area-inset-bottom)); }
-body { padding:0 0 var(--bottom-reserve, env(safe-area-inset-bottom)); }
+/* Only the library scrolls. The normal body is not fixed or viewport-height sized.
+   The list and existing player share the fixed-position viewport. */
+html { overflow:hidden; overscroll-behavior:none; }
+body { padding:0; }
+#app main {
+  position:fixed; top:var(--chrome-height, 0px); bottom:var(--bottom-reserve, 0px);
+  left:max(14px, calc((100% - 760px)/2 + 14px)); right:max(14px, calc((100% - 760px)/2 + 14px));
+  display:flex; flex-direction:column; min-height:0; overflow:hidden;
+}
+#app main > :not(.track-list) { flex:none; }
+.track-list { flex:1 1 0; min-height:0; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
+.track-list:empty { flex:0 0 0; }
+body:has(#player.hidden) .track-list:not(:empty) { padding-bottom:env(safe-area-inset-bottom); }
 #app { padding-top:0; padding-bottom:0; }
 #libraryChrome { position:sticky; top:0; z-index:10; padding-top:calc(10px + env(safe-area-inset-top)); background:#0b0b0c; display:flow-root; }
 .player:not(.expanded) { min-height:0; padding-bottom:max(10px, env(safe-area-inset-bottom)); }
