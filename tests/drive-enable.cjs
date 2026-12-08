@@ -2,8 +2,8 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert');
 (async()=>{
  const source=fs.readFileSync('dist/music-player/full-test-loader.js','utf8'),scripts=[],hints=[];let gym=0;
  const c={localStorage:{getItem(){throw Error('Loader must preserve library storage')},setItem(){throw Error('Loader must not seed songs')}},fetch(){throw Error('Loader must not fetch fixtures')},document:{body:{append(el){if(el.src){scripts.push(el.src);queueMicrotask(()=>el.onload())}}},createElement(){return {dataset:{},style:{},remove(){}}},addEventListener(){throw Error('Refresh must not be intercepted')},getElementById(id){return id==='statusCard'?{after:el=>hints.push(el.textContent)}:{textContent:''}},querySelector(selector){assert.equal(selector,'.tab[data-view="GYM"]');return {click(){gym++}}}},Promise,Error};
- vm.createContext(c);await vm.runInContext(source,c);assert.equal(scripts.length,9);assert.equal(new Set(scripts).size,9);assert(scripts.includes('media-session-next-guard.js?v=1'));assert(scripts.includes('app-player.js?v=20'));assert(scripts.indexOf('ios-background-stall-recovery.js?v=4') >= 0);assert(scripts.indexOf('ios-background-stall-recovery.js?v=4') < scripts.indexOf('app-player.js?v=20'));assert.equal(gym,1);assert.equal(hints.length,0);
- const sw=fs.readFileSync('dist/music-player/sw.js','utf8');assert(sw.includes("'full-test-loader.js': './full-test-loader.js?v=28'"));assert(sw.includes("'media-session-next-guard.js': './media-session-next-guard.js?v=1'"));
+ vm.createContext(c);await vm.runInContext(source,c);assert.equal(scripts.length,9);assert.equal(new Set(scripts).size,9);assert(scripts.includes('media-session-next-guard.js?v=1'));assert(scripts.includes('app-player.js?v=21'));assert(scripts.indexOf('ios-background-stall-recovery.js?v=4') >= 0);assert(scripts.indexOf('ios-background-stall-recovery.js?v=4') < scripts.indexOf('app-player.js?v=21'));assert.equal(gym,1);assert.equal(hints.length,0);
+ const sw=fs.readFileSync('dist/music-player/sw.js','utf8');assert(sw.includes("'full-test-loader.js': './full-test-loader.js?v=29'"));assert(sw.includes("'media-session-next-guard.js': './media-session-next-guard.js?v=1'"));
  // Player, Settings, playlist and fullscreen presentation intentionally change; preserve all unchanged-module hash gates.
  const expectedHashes={"audio-deck.js": "c4835829e780222b038e63a2be5e7532f6a631152bed02d69ed4df32c84cda94", "offline-audio.js": "8f65c04c7653f03a11082577508b77e1e208d4c5f23fc1b29b7393e9174a5c97", "audio-storage-player.js": "94aa93cdac9a6f1daca0f1317128b9c755f2b2f5c2dfbc7c27e1ea30678e9b29", "metadata.js": "0f3cff81f2531c53f2271ceb7c196d597b463d85ab1315cceb8890d93f3ae6d5", "media-session-next-guard.js": "45af6b6e5724208063f0365bcc31e88fe6c94d150be24085524d9f1283dec126"};for(const [file,expected] of Object.entries(expectedHashes))assert.equal(require('crypto').createHash('sha256').update(fs.readFileSync('dist/music-player/'+file)).digest('hex'),expected,file);
  await verifyDriveSync();
@@ -16,20 +16,21 @@ async function verifyDriveSync(){
  assert(html.includes('id="apiKeyInput"') && !html.includes('Google OAuth'));
  assert(settingsModule.includes('Google Drive API key'));
  assert(!/drive\.readonly|gsi\/client|initTokenClient|requestAccessToken|Bearer /.test(source));
- const prefs=new Map([['musicPwaSettings',JSON.stringify({clientId:'legacy',folderId:'legacy-folder'})],['musicPwaGoogleAccessToken','obsolete'],['musicPwaGoogleAuthorized','yes'],['musicPwaGoogleForceConsent','yes'],['musicPwaLibraryV2',JSON.stringify([{id:'old',name:'old.mp3',size:3,modifiedTime:'m'},{id:'keep',name:'keep.mp3',size:3,modifiedTime:'m'}])],['musicPwaFavorites','["old","keep"]'],['musicPwaPlaylists','{"GYM":["old","keep"]}']]);
+ const prefs=new Map([['musicPwaSettings',JSON.stringify({clientId:'legacy',folderId:'legacy-folder'})],['musicPwaGoogleAccessToken','obsolete'],['musicPwaGoogleAuthorized','yes'],['musicPwaGoogleForceConsent','yes'],['musicPwaLibraryV2',JSON.stringify([{id:'old',name:'old.mp3',size:3,modifiedTime:'m'},{id:'keep',name:'keep.mp3',size:3,modifiedTime:'m'}])],['musicPwaFavorites','["old","keep"]'],['musicPwaPlaylists','{"GYM":["old","keep"]}'],['musicPwaCustomPlaylists','{"TEST":["old","keep"]}']]);
  const rows=new Map([['old',{size:3,modifiedTime:'m'}],['keep',{size:3,modifiedTime:'m'}]]);
  const audio={paused:true},nodes=new Map(),calls=[],puts=[],deleted=[],alerts=[];
  const node=id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',classList:{add(){},toggle(){},remove(){}},setAttribute(){}});return nodes.get(id)};
  const good={id:'keep',name:'keep.mp3',mimeType:'audio/mpeg',size:'3',modifiedTime:'m'};
  const newFile=id=>({id,name:id+'.mp3',mimeType:'audio/mpeg',size:'3',modifiedTime:'m'});
- let pages=[],fetching=0,maxFetching=0,failDownload=new Set();
+ let pages=[],fetching=0,maxFetching=0,failDownload=new Set(),failDelete=new Set(),folderReadable=true;
  const context=vm.createContext({console,URL,AbortSignal,AbortController,DOMException,ArrayBuffer,Blob,Date,
   localStorage:{getItem:k=>prefs.get(k)||null,setItem:(k,v)=>prefs.set(k,v),removeItem:k=>prefs.delete(k)},
   navigator:{onLine:true},document:{visibilityState:'visible',getElementById:id=>id==='audio'?audio:node(id)},
-  window:{LexiAudioStorage:{ready:Promise.resolve(),getIndex:()=>Object.fromEntries(rows),put:async v=>{puts.push(v.id);rows.set(v.id,{size:v.blob.__musicBytes.byteLength,modifiedTime:v.modifiedTime})},deleteKey:async id=>{deleted.push(id);throw Error('sync must never delete')}}},
+  window:{LexiAudioStorage:{ready:Promise.resolve(),getIndex:()=>Object.fromEntries(rows),put:async v=>{puts.push(v.id);rows.set(v.id,{size:v.blob.__musicBytes.byteLength,modifiedTime:v.modifiedTime})},deleteKey:async id=>{if(failDelete.has(id))throw Error('storage failure');deleted.push(id);rows.delete(id)}}},
   setTimeout(){return 1},clearTimeout(){},alert:m=>alerts.push(m),
   fetch:async (url,opt)=>{const u=new URL(url);assert.equal(u.searchParams.get('key'),'FAKE_KEY_FOR_TEST_ONLY_123456789');assert.equal(opt.cache,'no-store');assert.equal(opt.referrerPolicy,'strict-origin-when-cross-origin');assert(!opt.headers?.Authorization);calls.push(u);
    if(u.pathname==='/drive/v3/files'){assert(pages.length,'Unexpected listing');return {ok:true,json:async()=>pages.shift()}}
+   if(u.pathname==='/drive/v3/files/new-folder-id-test')return folderReadable?{ok:true,json:async()=>({id:'new-folder-id-test',mimeType:'application/vnd.google-apps.folder',trashed:false})}:{ok:false,status:404};
    const id=decodeURIComponent(u.pathname.split('/').pop());fetching++;maxFetching=Math.max(maxFetching,fetching);
    await Promise.resolve();fetching--;if(failDownload.has(id))return {ok:false,status:403};
    return {ok:true,headers:{get:()=> 'audio/mpeg'},arrayBuffer:async()=>new ArrayBuffer(3)};
@@ -45,21 +46,35 @@ async function verifyDriveSync(){
  assert(!prefs.has('musicPwaGoogleAccessToken')&&!prefs.has('musicPwaGoogleAuthorized')&&!prefs.has('musicPwaGoogleForceConsent'));
  assert(!prefs.get('musicPwaSettings').includes('legacy'));assert.equal(t.autoSyncIfDue(true),undefined);
  t.configure();
- const before=prefs.get('musicPwaLibraryV2'),fav=prefs.get('musicPwaFavorites'),playlist=prefs.get('musicPwaPlaylists');
- for(const invalid of [[{files:[]}],[{files:[good],nextPageToken:'p'},{files:[newFile('bad')],incompleteSearch:true}],[{files:[good,null]}],[{files:[good],nextPageToken:'p'},{files:[good]}]]){
+ const before=prefs.get('musicPwaLibraryV2'),fav=prefs.get('musicPwaFavorites'),playlist=prefs.get('musicPwaPlaylists'),custom=prefs.get('musicPwaCustomPlaylists');
+ for(const invalid of [[{files:[good],nextPageToken:'p'},{files:[newFile('bad')],incompleteSearch:true}],[{files:[good,null]}],[{files:[good],nextPageToken:'p'},{files:[good]}],[{files:[good],nextPageToken:'p'},{files:[],nextPageToken:'p'}],[{}]]){
    pages=invalid;await t.refreshFromDrive(true);assert.equal(prefs.get('musicPwaLibraryV2'),before);assert.equal(puts.length,0);assert.equal(deleted.length,0);
  }
- pages=[{files:[good,newFile('new1')],nextPageToken:'p'},{files:[newFile('new2'),newFile('new3')]}];failDownload.add('new2');
+ folderReadable=false;pages=[{files:[]}];await t.refreshFromDrive();assert.equal(prefs.get('musicPwaLibraryV2'),before);assert.equal(deleted.length,0);assert.equal(prefs.get('musicPwaFavorites'),fav);assert.equal(prefs.get('musicPwaPlaylists'),playlist);assert.equal(prefs.get('musicPwaCustomPlaylists'),custom);
+ folderReadable=true;pages=[{files:[good,newFile('new1')],nextPageToken:'p'},{files:[newFile('new2'),newFile('new3')]}];failDownload.add('new2');
  await t.autoSyncIfDue(true);
- assert.deepEqual(Array.from(t.lib()).sort(),['keep','new1','new2','new3','old']);
- assert.deepEqual(puts.sort(),['new1','new3']);assert.equal(maxFetching,1);assert.equal(deleted.length,0);
- assert(rows.has('old')&&rows.has('keep'));assert.equal(prefs.get('musicPwaFavorites'),fav);assert.equal(prefs.get('musicPwaPlaylists'),playlist);assert.equal(alerts.length,0);
+ assert.deepEqual(Array.from(t.lib()).sort(),['keep','new1','new2','new3']);
+ assert.deepEqual(puts.sort(),['new1','new3']);assert.equal(maxFetching,1);assert.deepEqual(deleted,['old']);
+ assert(!rows.has('old')&&rows.has('keep'));assert.deepEqual(JSON.parse(prefs.get('musicPwaFavorites')),['keep']);assert.deepEqual(JSON.parse(prefs.get('musicPwaPlaylists')).GYM,['keep']);assert.deepEqual(JSON.parse(prefs.get('musicPwaCustomPlaylists')).TEST,['keep']);assert.equal(alerts.length,0);
  const n=calls.length;assert.equal(t.autoSyncIfDue(),undefined);assert.equal(calls.length,n);
  audio.paused=false;assert.equal(t.autoSyncIfDue(true),undefined);audio.paused=true;
  context.document.visibilityState='hidden';assert.equal(t.autoSyncIfDue(true),undefined);context.document.visibilityState='visible';
  context.navigator.onLine=false;assert.equal(t.autoSyncIfDue(true),undefined);context.navigator.onLine=true;
  failDownload.clear();pages=[{files:[good,newFile('new1'),newFile('new2'),newFile('new3')]}];
  const retry=t.autoSyncIfDue(true);assert.equal(t.autoSyncIfDue(true),undefined);await retry;
- assert.deepEqual(puts.sort(),['new1','new2','new3']);assert.equal(deleted.length,0);assert.equal(alerts.length,0);
- console.log('PASS: legacy auth removed; device-only settings; malformed/empty/paginated listing safety; additive sync, sequential downloads, retry, idle/online/visibility and duplicate-sync guards');
+ assert.deepEqual(puts.sort(),['new1','new2','new3']);assert.deepEqual(deleted,['old']);assert.equal(alerts.length,0);
+ // Manual refresh reconciles deletions; failed local deletion stays retryable.
+ failDelete.add('new1');pages=[{files:[good,newFile('new3')]}];await t.refreshFromDrive();
+ assert.deepEqual(Array.from(t.lib()).sort(),['keep','new1','new3']);assert(rows.has('new1')&&!rows.has('new2'));
+ assert.match(node('connectionLabel').textContent,/incomplete/i);
+ failDelete.clear();pages=[{files:[good,newFile('new3')]}];await t.refreshFromDrive();
+ assert.deepEqual(Array.from(t.lib()).sort(),['keep','new3']);assert(!rows.has('new1'));
+ // Rename and revision replacement retain the ID and playlist membership.
+ pages=[{files:[{...good,name:'renamed.mp3',modifiedTime:'m2'},newFile('new3')]}];await t.refreshFromDrive();
+ const renamed=JSON.parse(prefs.get('musicPwaLibraryV2')).find(x=>x.id==='keep');
+ assert.equal(renamed.name,'renamed.mp3');assert.equal(rows.get('keep').modifiedTime,'m2');assert.deepEqual(JSON.parse(prefs.get('musicPwaFavorites')),['keep']);
+ // An actually empty, readable folder is authoritative, unlike a failed listing.
+ pages=[{files:[]}];await t.autoSyncIfDue(true);assert.deepEqual(Array.from(t.lib()),[]);assert.equal(rows.size,0);
+ assert.deepEqual(JSON.parse(prefs.get('musicPwaFavorites')),[]);assert.deepEqual(JSON.parse(prefs.get('musicPwaPlaylists')).GYM,[]);assert.deepEqual(JSON.parse(prefs.get('musicPwaCustomPlaylists')).TEST,[]);
+ console.log('PASS: validated authoritative Drive sync; manual/automatic deletions, empty folder, inaccessible/malformed/incomplete/paginated listing safety, collections and offline audio cleanup, retry, revision replacement, sequential downloads, idle/online/visibility and duplicate-sync guards');
 }

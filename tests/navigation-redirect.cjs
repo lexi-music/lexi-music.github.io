@@ -44,7 +44,7 @@ const http = require('http');
         assert(installed.includes('./audio-deck.js?v=4'));
         assert(installed.includes('./ios-background-stall-recovery.js?v=4'));
         assert(installed.includes('./playback-diagnostics.js?v=11'));
-        assert(installed.includes('./full-test-loader.js?v=28'));
+        assert(installed.includes('./full-test-loader.js?v=29'));
       }
       // Already-installed workers can have redirected index.html in CacheStorage.
       entries.set('./index.html', redirected.clone());

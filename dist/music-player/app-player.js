@@ -485,12 +485,50 @@
     try {
       showProgress('Refreshing from Google Drive…');
       const incoming = await listDriveFolder(config);
-      if (!incoming.length) throw new Error('Drive returned no songs. Nothing was changed.');
       if (!mayContinue()) { showProgress(''); return; }
 
-      // Sync is additive: absence from a Drive listing is not authorization
-      // to delete downloaded audio, local library entries or collections.
+      // Drive is authoritative only after a complete, validated listing.
+      const incomingIds = new Set(incoming.map(file => file.id));
+      const removedIds = library.filter(track => !incomingIds.has(track.id)).map(track => track.id);
+      if (removedIds.length || !incoming.length) {
+        // A public-key list can be empty when a folder is inaccessible. Confirm
+        // the configured folder itself is readable, is a folder, and is not trashed.
+        const url = new URL('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(config.folderId));
+        url.searchParams.set('fields', 'id,mimeType,trashed');
+        const folder = await (await driveFetch(url, {}, config)).json();
+        if (folder?.id !== config.folderId || folder.mimeType !== 'application/vnd.google-apps.folder' || folder.trashed !== false) {
+          throw new Error('Drive folder could not be verified. Existing songs were kept.');
+        }
+        if (!mayContinue()) { showProgress(''); return; }
+      }
       const oldMap = new Map(library.map(track => [track.id, track]));
+      const removed = new Set(removedIds);
+      const removedSuccessfully = new Set();
+      let removalFailed = false;
+      if (removed.has(currentTrackId) || removed.has(pendingTrackId)) pausePlayback();
+      if (removed.has(currentTrackId)) {
+        currentTrackId = null;
+        releaseAudioSource();
+        els.player.classList.add('hidden');
+        if ('mediaSession' in navigator) {
+          try { navigator.mediaSession.metadata = null; } catch {}
+        }
+      }
+      // Keep a failed deletion in the library so a later sync can retry it.
+      // Once a validated reconciliation starts, finish the local cleanup as a unit.
+      for (const id of removedIds) {
+        try { await audioDelete(id); removedSuccessfully.add(id); }
+        catch (_) { removalFailed = true; }
+      }
+      if (removedSuccessfully.size) {
+        library = library.filter(track => !removedSuccessfully.has(track.id));
+        saveLibrary();
+        cleanupCollections([...removedSuccessfully]);
+        queue = queue.filter(id => !removedSuccessfully.has(id));
+        queueOrder = queueOrder.filter(id => !removedSuccessfully.has(id));
+        selectedIds = new Set([...selectedIds].filter(id => !removedSuccessfully.has(id)));
+        dialogTrackIds = dialogTrackIds.filter(id => !removedSuccessfully.has(id));
+      }
       for (const file of incoming) {
         const old = oldMap.get(file.id);
         const nextModifiedTime = file.modifiedTime || old?.modifiedTime || null;
@@ -512,12 +550,19 @@
       saveLibrary();
       rebuildOfflineState();
       render();
-      // Download only files present in the verified listing. Previously saved
-      // files absent from it remain available, but are not fetched again.
-      const incomingIds = new Set(incoming.map(file => file.id));
-      await downloadTracksNow(library.filter(track => incomingIds.has(track.id)),
-        'Drive updated. Saved songs are available offline.', automatic, mayContinue);
-      if (!mayContinue()) showProgress('');
+      // Download new or changed files from the same verified listing.
+      if (incoming.length) {
+        await downloadTracksNow(library.filter(track => incomingIds.has(track.id)),
+          'Drive updated. Saved songs are available offline.', automatic, mayContinue);
+      } else {
+        setStatus('Google Drive connected', statusDetail());
+        showProgress('Drive folder is empty. Library synchronized.');
+        setTimeout(() => showProgress(''), 2500);
+      }
+      if (removalFailed) {
+        showProgress('');
+        setStatus('Drive update incomplete', 'Some deleted songs could not be removed from this device. Refresh to retry.');
+      } else if (!mayContinue()) showProgress('');
     } catch (error) {
       showProgress('');
       setStatus('Drive update incomplete', error.message);
