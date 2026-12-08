@@ -1,8 +1,8 @@
-// App version: v1.19
+// App version: v1.20
 importScripts('./offline-audio.js?v=1');
 const CACHE_PREFIX = 'music-shell-';
-const CACHE = 'music-shell-v114-release-v1.19';
-const SHELL = ['./full-test-loader.js?v=28', './icon.png', './lexi-music-icon.png?v=1', './audio-deck.js?v=4', './offline-audio.js?v=1', './playback-diagnostics.js?v=11', './media-session-next-guard.js?v=1', './', './styles.css?v=26', './app-player.js?v=20', './ios-background-stall-recovery.js?v=4', './audio-storage-player.js?v=1', './metadata.js?v=1', './player-settings.js?v=7', './playlist-enhancements.js?v=10', './now-playing-fullscreen-v3.js?v=6', './manifest.json?v=3', './reset.html'];
+const CACHE = 'music-shell-v115-release-v1.20';
+const SHELL = ['./full-test-loader.js?v=29', './icon.png', './lexi-music-icon.png?v=1', './audio-deck.js?v=4', './offline-audio.js?v=1', './playback-diagnostics.js?v=11', './media-session-next-guard.js?v=1', './', './styles.css?v=26', './app-player.js?v=21', './ios-background-stall-recovery.js?v=4', './audio-storage-player.js?v=1', './metadata.js?v=1', './player-settings.js?v=7', './playlist-enhancements.js?v=10', './now-playing-fullscreen-v3.js?v=6', './manifest.json?v=3', './reset.html'];
 function navigationResponse(response) {
   if (!response.redirected) return response;
   const headers = new Headers(response.headers);
@@ -11,13 +11,13 @@ function navigationResponse(response) {
   return new Response(response.body, {status: response.status, statusText: response.statusText, headers});
 }
 const ALIASES = {
-  'full-test-loader.js': './full-test-loader.js?v=28',
+  'full-test-loader.js': './full-test-loader.js?v=29',
   'audio-deck.js': './audio-deck.js?v=4',
   'playback-diagnostics.js': './playback-diagnostics.js?v=11',
   'media-session-next-guard.js': './media-session-next-guard.js?v=1',
-  'app-recovery.js': './app-player.js?v=20',
+  'app-recovery.js': './app-player.js?v=21',
   'audio-storage-recovery.js': './audio-storage-player.js?v=1',
-  'app-player.js': './app-player.js?v=20',
+  'app-player.js': './app-player.js?v=21',
   'ios-background-stall-recovery.js': './ios-background-stall-recovery.js?v=4',
   'audio-storage-player.js': './audio-storage-player.js?v=1',
   'player-settings.js': './player-settings.js?v=7',
