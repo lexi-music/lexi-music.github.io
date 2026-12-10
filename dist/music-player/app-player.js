@@ -1002,7 +1002,22 @@
         // Keep the previous URL valid until replacement metadata is published.
         if (playbackSucceeded && previousArtwork && previousArtwork !== artwork) URL.revokeObjectURL(previousArtwork);
       }).catch(error => console.warn('Optional metadata unavailable', error));
-      await playback;
+      try {
+        await playback;
+      } catch (error) {
+        // The standalone worker can fail to serve a valid IndexedDB download.
+        // Retry the same bytes on the same native element, never a new queue item.
+        if (generation !== playbackGeneration || controller.signal.aborted || !wantsPlayback ||
+            !source.offline || !source.blob || !source.url.includes('/__offline_audio/') ||
+            error.name === 'NotAllowedError' || error.name === 'AbortError') throw error;
+        const fallbackUrl = audioObjectUrl(source.blob);
+        source.url = fallbackUrl;
+        currentObjectUrl = fallbackUrl;
+        playbackConfirmed = false;
+        els.audio.src = fallbackUrl;
+        tracePlayback('local-media-blob-retry');
+        await startNativePlayback(controller.signal, 0);
+      }
       tracePlayback('play-resolved');
       if (retiredUrl) { URL.revokeObjectURL(retiredUrl); retiredUrl = null; }
       if (generation !== playbackGeneration) return null;

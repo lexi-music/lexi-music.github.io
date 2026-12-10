@@ -252,10 +252,10 @@ async function fullscreenScrolled(browser,site,label,layoutOnly=false) {
  const sites=await Promise.all([server(before),server(after)]),browser=await chromium.launch({headless:true});
  try{
   await capture(browser,sites[0],'before-v1.18',false);
-  await capture(browser,sites[1],'after-v1.20',true);
-  await fullscreenScrolled(browser,sites[1],'chromium-v1.20');
+  await capture(browser,sites[1],'after-v1.21',true);
+  await fullscreenScrolled(browser,sites[1],'chromium-v1.21');
   const wk=await webkit.launch({headless:true});
-  try{await fullscreenScrolled(wk,sites[1],'webkit-v1.20',true)}finally{await wk.close()}
+  try{await fullscreenScrolled(wk,sites[1],'webkit-v1.21',true)}finally{await wk.close()}
   const pngs=fs.readdirSync(output).filter(f=>f.endsWith('.png'));
   assert.equal(pngs.length,18);
   for(const name of pngs){const png=fs.readFileSync(path.join(output,name));assert.equal(png.readUInt32BE(16),390);assert.equal(png.readUInt32BE(20),844)}

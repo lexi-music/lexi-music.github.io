@@ -30,6 +30,17 @@ const {harness,flush}=require('./playback-transitions.cjs');
  const failed=harness({nativeClock:true});failed.audio.play=()=>Promise.reject(Error('native rejection'));
  assert.equal(await failed.player.playTrack('B',true),false);assert.equal(failed.audio.paused,true);
  assert.equal(failed.player.state().playbackLoading,false);
+ // A failed worker URL must retry the same cached bytes, including offline.
+ const fallback=harness({nativeClock:true});
+ fallback.context.navigator.onLine=false;
+ fallback.player.source(async()=>({url:'https://example.test/music-player/__offline_audio/B',offline:true,blob:new Blob(['audio'],{type:'audio/mpeg'})}));
+ let starts=0;
+ fallback.audio.play=()=>{starts++;if(starts===1)return Promise.reject(Error('worker media unavailable'));fallback.audio.paused=false;return Promise.resolve()};
+ const retry=fallback.player.playTrack('B',true);await flush();
+ assert.equal(starts,2);assert.match(fallback.audio.src,/^blob:/);
+ fallback.audio.currentTime=.5;fallback.emit('timeupdate');
+ assert.equal(await retry,true);assert.equal(fallback.player.state().currentTrackId,'B');
+ assert(fallback.traces.some(x=>x.stage==='local-media-blob-retry'));
  const paused=harness({nativeClock:true});paused.player.prepare('B');const pending=paused.actions.nexttrack();paused.actions.pause();await pending;
  assert.equal(paused.audio.paused,true);assert.equal(paused.player.state().wantsPlayback,false);
  console.log('PASS: 12 successive Media Session skips synchronously reuse original native player; rapid supersession, clock confirmation, repeat');
