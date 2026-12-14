@@ -74,6 +74,7 @@ function harness({ nativeClock = false, preferences = [['musicPwaShuffle','false
       repeat(mode) { while(repeatMode!==mode) cycleRepeat(); },
       cycleRepeat,
       preferences() { return {shuffle,repeatMode}; },
+      confirmed() { return playbackConfirmed; },
       state() { return {currentTrackId, pendingTrackId, playbackLoading, wantsPlayback}; }
     };
     return;
@@ -189,6 +190,7 @@ if (require.main === module) (async () => {
     const h = harness({ nativeClock:true });
     const resume = h.actions.play(); await flush();
     h.audio.currentTime = 1; h.expire(12000); await resume;
+    assert.equal(h.player.confirmed(),true,'Deadline progress must enable background handoff');
     assert.equal(h.player.state().wantsPlayback, true, 'Delayed background progress events must not cause a false timeout');
   }
   {

@@ -2,10 +2,18 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert');
 (async()=>{
  const source=fs.readFileSync('dist/music-player/full-test-loader.js','utf8'),scripts=[],hints=[];let gym=0;
  const c={localStorage:{getItem(){throw Error('Loader must preserve library storage')},setItem(){throw Error('Loader must not seed songs')}},fetch(){throw Error('Loader must not fetch fixtures')},document:{body:{append(el){if(el.src){scripts.push(el.src);queueMicrotask(()=>el.onload())}}},createElement(){return {dataset:{},style:{},remove(){}}},addEventListener(){throw Error('Refresh must not be intercepted')},getElementById(id){return id==='statusCard'?{after:el=>hints.push(el.textContent)}:{textContent:''}},querySelector(selector){assert.equal(selector,'.tab[data-view="GYM"]');return {click(){gym++}}}},Promise,Error};
- vm.createContext(c);await vm.runInContext(source,c);assert.equal(scripts.length,9);assert.equal(new Set(scripts).size,9);assert(scripts.includes('media-session-next-guard.js?v=1'));assert(scripts.includes('app-player.js?v=22'));assert(scripts.indexOf('ios-background-stall-recovery.js?v=4') >= 0);assert(scripts.indexOf('ios-background-stall-recovery.js?v=4') < scripts.indexOf('app-player.js?v=22'));assert.equal(gym,1);assert.equal(hints.length,0);
- const sw=fs.readFileSync('dist/music-player/sw.js','utf8');assert(sw.includes("'full-test-loader.js': './full-test-loader.js?v=30'"));assert(sw.includes("'media-session-next-guard.js': './media-session-next-guard.js?v=1'"));
+ vm.createContext(c);await vm.runInContext(source,c);assert.equal(scripts.length,9);assert.equal(new Set(scripts).size,9);assert(scripts.includes('media-session-next-guard.js?v=1'));assert(scripts.includes('app-player.js?v=23'));assert(scripts.indexOf('ios-background-stall-recovery.js?v=4') >= 0);assert(scripts.indexOf('ios-background-stall-recovery.js?v=4') < scripts.indexOf('app-player.js?v=23'));assert.equal(gym,1);assert.equal(hints.length,0);
+ const sw=fs.readFileSync('dist/music-player/sw.js','utf8');assert(sw.includes("'full-test-loader.js': './full-test-loader.js?v=31'"));assert(sw.includes("'media-session-next-guard.js': './media-session-next-guard.js?v=1'"));
  // Player, Settings, playlist and fullscreen presentation intentionally change; preserve all unchanged-module hash gates.
  const expectedHashes={"audio-deck.js": "c4835829e780222b038e63a2be5e7532f6a631152bed02d69ed4df32c84cda94", "offline-audio.js": "8f65c04c7653f03a11082577508b77e1e208d4c5f23fc1b29b7393e9174a5c97", "audio-storage-player.js": "94aa93cdac9a6f1daca0f1317128b9c755f2b2f5c2dfbc7c27e1ea30678e9b29", "metadata.js": "0f3cff81f2531c53f2271ceb7c196d597b463d85ab1315cceb8890d93f3ae6d5", "media-session-next-guard.js": "45af6b6e5724208063f0365bcc31e88fe6c94d150be24085524d9f1283dec126"};for(const [file,expected] of Object.entries(expectedHashes))assert.equal(require('crypto').createHash('sha256').update(fs.readFileSync('dist/music-player/'+file)).digest('hex'),expected,file);
+ const backup=fs.readFileSync('dist/music-player/playlist-enhancements.js','utf8');
+ const store=new Map(), ctx={localStorage:{getItem:k=>store.get(k),setItem(k,v){if(k==='musicPwaFavorites')throw Error('quota');store.set(k,v)}},confirm:()=>true,alert(){},fileInput:null};
+ vm.runInNewContext([backup.split('\n')[2],...backup.split('\n').slice(9,15),backup.slice(backup.indexOf('function validateBackup'),backup.indexOf('exportBtn?.addEventListener'))].join('\n'),ctx);
+ const valid={app:'Lexi Music',version:2,playlists:{GYM:['a'],'FEEL GOOD':[],BOSSA:[],Extra:['b']},customPlaylistNames:['Extra'],favorites:['a']};
+ for(const bad of [{playlists:true},{...valid,favorites:null},{...valid,customPlaylistNames:[]},{...valid,playlists:{}}])assert.throws(()=>ctx.validateBackup(bad));
+ for(const [k] of ctx.validateBackup(valid))store.set(k,'original');
+ assert.equal(ctx.validateBackup({...valid,version:1,customPlaylistNames:undefined}).length,3);
+ await ctx.importBackup({text:async()=>JSON.stringify(valid)});assert([...store.values()].every(v=>v==='original'));
  await verifyDriveSync();
  console.log('PASS: existing storage untouched, no fixture seeding/network, Refresh unblocked, nine runtime modules once, GYM selected, current loader aliases, accepted runtime hashes; targeted lock-screen Next guard; empty folder default and editable device settings');
 })().catch(e=>{console.error(e);process.exit(1)});
@@ -23,12 +31,12 @@ async function verifyDriveSync(){
  const good={id:'keep',name:'keep.mp3',mimeType:'audio/mpeg',size:'3',modifiedTime:'m'};
  const newFile=id=>({id,name:id+'.mp3',mimeType:'audio/mpeg',size:'3',modifiedTime:'m'});
  let pages=[],fetching=0,maxFetching=0,failDownload=new Set(),failDelete=new Set(),folderReadable=true;
- const context=vm.createContext({console,URL,AbortSignal,AbortController,DOMException,ArrayBuffer,Blob,Date,
+ const context=vm.createContext({console,URL,Headers,AbortSignal,AbortController,DOMException,ArrayBuffer,Blob,Date,
   localStorage:{getItem:k=>prefs.get(k)||null,setItem:(k,v)=>prefs.set(k,v),removeItem:k=>prefs.delete(k)},
   navigator:{onLine:true},document:{visibilityState:'visible',getElementById:id=>id==='audio'?audio:node(id)},
   window:{LexiAudioStorage:{ready:Promise.resolve(),getIndex:()=>Object.fromEntries(rows),put:async v=>{puts.push(v.id);rows.set(v.id,{size:v.blob.__musicBytes.byteLength,modifiedTime:v.modifiedTime})},deleteKey:async id=>{if(failDelete.has(id))throw Error('storage failure');deleted.push(id);rows.delete(id)}}},
   setTimeout(){return 1},clearTimeout(){},alert:m=>alerts.push(m),
-  fetch:async (url,opt)=>{const u=new URL(url);assert.equal(u.searchParams.get('key'),'FAKE_KEY_FOR_TEST_ONLY_123456789');assert.equal(opt.cache,'no-store');assert.equal(opt.referrerPolicy,'strict-origin-when-cross-origin');assert(!opt.headers?.Authorization);calls.push(u);
+  fetch:async (url,opt)=>{const u=new URL(url);assert(!u.searchParams.has('key'));assert.equal(opt.headers.get('x-goog-api-key'),'FAKE_KEY_FOR_TEST_ONLY_123456789');assert.equal(opt.cache,'no-store');assert.equal(opt.referrerPolicy,'strict-origin-when-cross-origin');assert(!opt.headers?.Authorization);calls.push(u);
    if(u.pathname==='/drive/v3/files'){assert(pages.length,'Unexpected listing');return {ok:true,json:async()=>pages.shift()}}
    if(u.pathname==='/drive/v3/files/new-folder-id-test')return folderReadable?{ok:true,json:async()=>({id:'new-folder-id-test',mimeType:'application/vnd.google-apps.folder',trashed:false})}:{ok:false,status:404};
    const id=decodeURIComponent(u.pathname.split('/').pop());fetching++;maxFetching=Math.max(maxFetching,fetching);
@@ -46,8 +54,12 @@ async function verifyDriveSync(){
  assert(!prefs.has('musicPwaGoogleAccessToken')&&!prefs.has('musicPwaGoogleAuthorized')&&!prefs.has('musicPwaGoogleForceConsent'));
  assert(!prefs.get('musicPwaSettings').includes('legacy'));assert.equal(t.autoSyncIfDue(true),undefined);
  t.configure();
+ prefs.set('musicPwaLibraryFolder','previous-folder');
+ context.confirm=()=>false;
+ for(const automatic of [true,false]){pages=[{files:[good]}];await t.refreshFromDrive(automatic);assert.equal(deleted.length,0)}
+ prefs.set('musicPwaLibraryFolder','new-folder-id-test');
  const before=prefs.get('musicPwaLibraryV2'),fav=prefs.get('musicPwaFavorites'),playlist=prefs.get('musicPwaPlaylists'),custom=prefs.get('musicPwaCustomPlaylists');
- for(const invalid of [[{files:[good],nextPageToken:'p'},{files:[newFile('bad')],incompleteSearch:true}],[{files:[good,null]}],[{files:[good],nextPageToken:'p'},{files:[good]}],[{files:[good],nextPageToken:'p'},{files:[],nextPageToken:'p'}],[{}]]){
+ for(const invalid of [[{files:[good,{id:'old',name:'old'}]}],[{files:[{...good,size:null}]}],[{files:[good],nextPageToken:'p'},{files:[newFile('bad')],incompleteSearch:true}],[{files:[good,null]}],[{files:[good],nextPageToken:'p'},{files:[good]}],[{files:[good],nextPageToken:'p'},{files:[],nextPageToken:'p'}],[{}]]){
    pages=invalid;await t.refreshFromDrive(true);assert.equal(prefs.get('musicPwaLibraryV2'),before);assert.equal(puts.length,0);assert.equal(deleted.length,0);
  }
  folderReadable=false;pages=[{files:[]}];await t.refreshFromDrive();assert.equal(prefs.get('musicPwaLibraryV2'),before);assert.equal(deleted.length,0);assert.equal(prefs.get('musicPwaFavorites'),fav);assert.equal(prefs.get('musicPwaPlaylists'),playlist);assert.equal(prefs.get('musicPwaCustomPlaylists'),custom);
@@ -73,6 +85,12 @@ async function verifyDriveSync(){
  pages=[{files:[{...good,name:'renamed.mp3',modifiedTime:'m2'},newFile('new3')]}];await t.refreshFromDrive();
  const renamed=JSON.parse(prefs.get('musicPwaLibraryV2')).find(x=>x.id==='keep');
  assert.equal(renamed.name,'renamed.mp3');assert.equal(rows.get('keep').modifiedTime,'m2');assert.deepEqual(JSON.parse(prefs.get('musicPwaFavorites')),['keep']);
+ let writes=0;const original=context.localStorage.setItem;
+ context.localStorage.setItem=(k,v)=>{if(k==='musicPwaLibraryV2')writes++;original(k,v)};
+ context.window.LexiAudioStorage.verifyIndexedAudio=async()=>({missingIds:['new3']});
+ context.window.LexiAudioStorage.get=async id=>{rows.delete(id)};
+ const count=puts.length;pages=[{files:[renamed,newFile('new3')]}];await t.refreshFromDrive();
+ assert.equal(writes,1);assert.equal(puts.length,count+1);assert.equal(puts.at(-1),'new3');
  // An actually empty, readable folder is authoritative, unlike a failed listing.
  pages=[{files:[]}];await t.autoSyncIfDue(true);assert.deepEqual(Array.from(t.lib()),[]);assert.equal(rows.size,0);
  assert.deepEqual(JSON.parse(prefs.get('musicPwaFavorites')),[]);assert.deepEqual(JSON.parse(prefs.get('musicPwaPlaylists')).GYM,[]);assert.deepEqual(JSON.parse(prefs.get('musicPwaCustomPlaylists')).TEST,[]);
