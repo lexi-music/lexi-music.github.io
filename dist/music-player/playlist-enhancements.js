@@ -38,7 +38,40 @@ function addCustomChoices(){if(!dlg?.open||!choices)return;choices.querySelector
 if(dlg){dlg.addEventListener('lexi-playlist-selection',e=>{pending={mode:e.detail.mode,ids:[...e.detail.ids]}});new MutationObserver(()=>{if(dlg.open)addCustomChoices()}).observe(dlg,{attributes:true,attributeFilter:['open']});}
 save?.addEventListener('click',()=>{if(!pending.ids.length)return;const c=customs(), checked=new Set([...choices.querySelectorAll('input[data-custom="1"]:checked')].map(x=>x.value));for(const n of Object.keys(c)){const existing=ids(c[n]);if(pending.mode==='add'){c[n]=checked.has(n)?[...pending.ids.filter(id=>!existing.includes(id)),...existing]:existing}else{const id=pending.ids[0];c[n]=checked.has(n)?(existing.includes(id)?existing:[id,...existing]):existing.filter(member=>member!==id)}}putCustom(c);pending={mode:'single',ids:[]};setTimeout(markPlaylistMembership,0)});
 async function exportBackup(e){e.preventDefault();e.stopImmediatePropagation();const b=builtins(),c=customs(),playlists={};for(const n of BUILTIN)playlists[n]=ids(b[n]);for(const [n,v] of Object.entries(c))playlists[n]=ids(v);const payload={app:'Lexi Music',version:2,exportedAt:new Date().toISOString(),playlists,customPlaylistNames:Object.keys(c),favorites:ids(read(FK,'[]'))}, name=`lexi-music-playlists-${new Date().toISOString().slice(0,10)}.json`, file=new File([JSON.stringify(payload,null,2)],name,{type:'application/json'});try{if(navigator.canShare?.({files:[file]})){await navigator.share({files:[file],title:'Lexi Music playlist backup'});return}}catch(err){if(err?.name==='AbortError')return}const u=URL.createObjectURL(file),a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000)}
-async function importBackup(file){if(!file)return;try{const p=JSON.parse(await file.text());if(!p||typeof p!=='object'||!p.playlists)throw Error('This is not a Lexi Music playlist backup.');const b={};for(const n of BUILTIN)b[n]=ids(p.playlists[n]);const reserved=new Set(['ALL','FAVORITES','DOWNLOADED',...BUILTIN].map(key)), explicit=Array.isArray(p.customPlaylistNames)?p.customPlaylistNames:[], cand=explicit.length?explicit:Object.keys(p.playlists).filter(n=>!BUILTIN.includes(n)),c=Object.create(null);for(const raw of cand){if(typeof raw!=='string')continue;const n=raw.trim();if(!n||reserved.has(key(n))||forbidden.has(key(n)))continue;c[n]=ids(p.playlists[n])}if(!confirm('Replace the current playlists and Favorites with this backup? Downloaded songs will not be changed.'))return;localStorage.setItem(PK,JSON.stringify(b));putCustom(c);localStorage.setItem(FK,JSON.stringify(ids(p.favorites)));sessionStorage.setItem(RK,'GYM');location.reload()}catch(e){alert(e.message||'Could not import this playlist backup.')}finally{if(fileInput)fileInput.value=''}}
+function validateBackup(p) {
+  const fail=()=>{throw Error('Incomplete or invalid playlist backup. Existing collections were kept.')};
+  const strings=a=>Array.isArray(a)&&a.every(x=>typeof x==='string'&&x.trim());
+  if(!p || (p.app!=null && p.app!=='Lexi Music') || (p.version!=null && ![1,2].includes(p.version)) ||
+     !p.playlists || typeof p.playlists!=='object' || Array.isArray(p.playlists) || !strings(p.favorites)) fail();
+  const b={}, c=Object.create(null), reserved=new Set(['ALL','FAVORITES','DOWNLOADED',...BUILTIN].map(key));
+  for(const n of BUILTIN){if(!strings(p.playlists[n]))fail(); b[n]=ids(p.playlists[n])}
+  const extras=Object.keys(p.playlists).filter(n=>!BUILTIN.includes(n));
+  const custom=p.customPlaylistNames===undefined && p.version!==2?extras:p.customPlaylistNames;
+  if(!strings(custom)||custom.length!==extras.length)fail();
+  for(const n of custom){
+    if(!n.trim()||n!==n.trim()||forbidden.has(key(n))||reserved.has(key(n))||!extras.includes(n)||!strings(p.playlists[n]))fail();
+    reserved.add(key(n));c[n]=ids(p.playlists[n]);
+  }
+  return [[PK,b],[CK,c],[FK,ids(p.favorites)]];
+}
+async function importBackup(file){
+  if(!file)return;
+  try {
+    const entries=validateBackup(JSON.parse(await file.text()));
+    if(!confirm('Replace the current playlists and Favorites with this backup? Downloaded songs will not be changed.'))return;
+    const written=[];
+    try {
+      for(const [k,v] of entries){
+        const old=localStorage.getItem(k);
+        localStorage.setItem(k,JSON.stringify(v));written.push([k,old]);
+      }
+    } catch(error) {
+      for(const [k,old] of written.reverse()) old===null?localStorage.removeItem(k):localStorage.setItem(k,old);
+      throw error;
+    }
+    location.reload();
+  }catch(e){alert(e.message||'Could not import this playlist backup.')}finally{if(fileInput)fileInput.value=''}
+}
 exportBtn?.addEventListener('click',exportBackup,true);importBtn?.addEventListener('click',e=>{e.preventDefault();e.stopImmediatePropagation();fileInput?.click()},true);fileInput?.addEventListener('change',e=>{e.stopImmediatePropagation();importBackup(fileInput.files?.[0])},true);
 renderTabs();markPlaylistMembership();const restore=sessionStorage.getItem(RK);if(restore){sessionStorage.removeItem(RK);setTimeout(()=>tabs.querySelector(`.custom-tab[data-view="${CSS.escape(restore)}"]`)?.click(),30)}else updateButtons();
 })();

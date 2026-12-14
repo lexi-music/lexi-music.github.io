@@ -346,7 +346,7 @@
   // Compatibility for earlier HTML; current HTML declares the UI module directly.
   if (!document.querySelector('script[data-playlist-enhancements]')) {
     const script = document.createElement('script');
-    script.src = './playlist-enhancements.js?v=10';
+    script.src = './playlist-enhancements.js?v=11';
     script.dataset.playlistEnhancements = '1';
     document.head.appendChild(script);
   }

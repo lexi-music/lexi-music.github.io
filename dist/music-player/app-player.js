@@ -377,11 +377,12 @@
     if (!driveConfigured(config)) throw new Error('Open Settings and enter the Drive API key and folder ID.');
     const target = new URL(url);
     if (target.origin !== 'https://www.googleapis.com' || !target.pathname.startsWith('/drive/v3/')) throw new Error('Invalid Drive request.');
-    target.searchParams.set('key', config.apiKey);
+    const headers = new Headers(options.headers);
+    headers.set('X-Goog-Api-Key', config.apiKey);
     let res;
     try {
       res = await fetch(target.toString(), {
-        ...options,
+        ...options, headers,
         cache: 'no-store',
         referrerPolicy: 'strict-origin-when-cross-origin',
         signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(90000)]) : AbortSignal.timeout(90000)
@@ -410,7 +411,11 @@
       try { json = await (await driveFetch(url, {}, config)).json(); }
       catch (_) { throw new Error('Drive listing could not be verified. Existing songs were kept. Check the API key and folder sharing.'); }
       if (json?.incompleteSearch || !Array.isArray(json?.files) ||
-          json.files.some(file => !file || typeof file.id !== 'string' || !file.id || typeof file.name !== 'string' || !file.name) ||
+          json.files.some(file => !file || typeof file.id !== 'string' || !file.id.trim() || typeof file.name !== 'string' || !file.name.trim() ||
+            typeof file.mimeType !== 'string' || !file.mimeType.trim() ||
+            ((SUPPORTED_MIMES.has(file.mimeType) || /\.(mp3|m4a|aac|flac)$/i.test(file.name)) &&
+              (!Number.isSafeInteger(Number(file.size)) || Number(file.size) <= 0 ||
+               typeof file.modifiedTime !== 'string' || !file.modifiedTime.trim()))) ||
           (json.nextPageToken != null && typeof json.nextPageToken !== 'string')) {
         throw new Error('Drive returned an incomplete listing. Existing songs were kept.');
       }
@@ -501,6 +506,25 @@
         }
         if (!mayContinue()) { showProgress(''); return; }
       }
+      // A folder change must never silently prune the previous library.
+      const sourceKey = 'musicPwaLibraryFolder';
+      const bound = localStorage.getItem(sourceKey);
+      if (bound && bound !== config.folderId && library.length) {
+        if (automatic) {
+          showProgress('');
+          setStatus('Confirm Drive folder', 'Tap Refresh to review the folder change.');
+          return;
+        }
+        if (!confirm('Switch Drive folders? ' + removedIds.length + ' local songs and their playlist and Favorite entries will be removed. Drive files stay unchanged.')) {
+          showProgress('');
+          setStatus('Folder change cancelled', 'Existing songs were kept.');
+          return;
+        }
+      }
+      if (!mayContinue() || loadSettings().folderId !== config.folderId) return;
+      await reconcileOfflineIndex();
+      if (!mayContinue() || loadSettings().folderId !== config.folderId) return;
+      localStorage.setItem(sourceKey, config.folderId);
       const oldMap = new Map(library.map(track => [track.id, track]));
       const removed = new Set(removedIds);
       const removedSuccessfully = new Set();
@@ -533,7 +557,7 @@
         const old = oldMap.get(file.id);
         const nextModifiedTime = file.modifiedTime || old?.modifiedTime || null;
         const sameRevision = !!old && old.modifiedTime === nextModifiedTime;
-        upsertLibraryTrack({
+        oldMap.set(file.id, {
           id: file.id,
           name: file.name,
           title: cleanTitle(file.name),
@@ -545,7 +569,7 @@
           metadataScanned: sameRevision ? !!old?.metadataScanned : false
         });
       }
-      library = readLibrary();
+      library = Array.from(oldMap.values()).filter(track => !removedSuccessfully.has(track.id));
       sortLibrary();
       saveLibrary();
       rebuildOfflineState();
@@ -614,7 +638,21 @@
     }
   }
 
-  function downloadTracks(tracks, doneMessage) { return runDataOperation(() => downloadTracksNow(tracks, doneMessage)); }
+  async function reconcileOfflineIndex() {
+    const storage = audioStorage();
+    if (!storage.verifyIndexedAudio) return;
+    const check = await storage.verifyIndexedAudio();
+    // Re-read under the storage lock before pruning a potentially stale key.
+    for (const id of check.missingIds) await audioGet(id);
+    rebuildOfflineState();
+  }
+
+  function downloadTracks(tracks, doneMessage) {
+    return runDataOperation(async () => {
+      await reconcileOfflineIndex();
+      return downloadTracksNow(tracks, doneMessage);
+    }).catch(error => setStatus('Drive download incomplete', error.message));
+  }
 
   async function downloadTracksNow(tracks, doneMessage, automatic = false, mayContinue = () => true) {
     const todo = tracks.filter(track => !offlineIds.has(track.id));
@@ -1126,7 +1164,7 @@
       };
       const timer = setTimeout(() => {
         // Check the native clock even when background progress events were delayed.
-        if (advanced()) { finish(); return; }
+        if (advanced()) { progress(); return; }
         tracePlayback('playback-deadline');
         finish(new Error('Playback did not start. Tap Play to retry.'));
       }, 12000);
@@ -1457,6 +1495,9 @@
         setStatus('Drive setup required', 'Enter a valid API key and folder ID.');
         alert('Enter a valid Drive API key and folder ID, or clear both fields.');
         return;
+      }
+      if (library.length && !localStorage.getItem('musicPwaLibraryFolder')) {
+        localStorage.setItem('musicPwaLibraryFolder', settings.folderId || 'unbound');
       }
       settings = next;
       saveSettings();
