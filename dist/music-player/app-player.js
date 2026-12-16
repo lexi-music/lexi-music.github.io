@@ -373,6 +373,37 @@
     setStatus(navigator.onLine ? (driveConfigured() ? 'Library ready' : 'Drive setup required') : 'Offline mode', statusDetail());
   }
 
+  // Never display the raw response, URL, file ID or key.
+  const driveReasons = new Set([
+    'rateLimitExceeded', 'userRateLimitExceeded', 'downloadQuotaExceeded', 'dailyLimitExceeded',
+    'quotaExceeded', 'storageQuotaExceeded', 'fileNotDownloadable', 'cannotDownloadFile',
+    'insufficientFilePermissions', 'insufficientPermissions', 'notFound', 'forbidden',
+    'cannotDownloadAbusiveFile', 'abuseDetected', 'fileNotFound', 'authError', 'keyInvalid',
+    'accessNotConfigured', 'backendError', 'internalError', 'API_KEY_INVALID',
+    'API_KEY_HTTP_REFERRER_BLOCKED', 'API_KEY_SERVICE_BLOCKED', 'SERVICE_DISABLED',
+    'RATE_LIMIT_EXCEEDED', 'RESOURCE_EXHAUSTED', 'PERMISSION_DENIED', 'UNAUTHENTICATED',
+    'NOT_FOUND', 'INVALID_ARGUMENT', 'UNAVAILABLE'
+  ]);
+
+  function transferError(message, flags = {}) {
+    return Object.assign(new Error(message), { transfer: true }, flags);
+  }
+
+  async function driveResponseError(response) {
+    let body;
+    try { body = (await response.json()).error; } catch { /* Keep the HTTP status. */ }
+    const reason = [body?.details?.find?.(d => driveReasons.has(d?.reason))?.reason,
+      body?.errors?.[0]?.reason, body?.status].find(code => driveReasons.has(code));
+    const status = response.status;
+    const transient = [408, 429, 500, 502, 503, 504].includes(status) ||
+      ['rateLimitExceeded', 'userRateLimitExceeded', 'RATE_LIMIT_EXCEEDED', 'backendError'].includes(reason);
+    const wait = response.headers?.get('Retry-After');
+    const retryAfter = wait ? (Number.isFinite(Number(wait)) ? Number(wait) * 1000 : Date.parse(wait) - Date.now()) : 0;
+    const stop = status === 401 || ['dailyLimitExceeded', 'keyInvalid', 'accessNotConfigured',
+      'API_KEY_INVALID', 'API_KEY_HTTP_REFERRER_BLOCKED', 'API_KEY_SERVICE_BLOCKED', 'SERVICE_DISABLED'].includes(reason);
+    return transferError('Drive HTTP ' + status + (reason ? ' · ' + reason : ''), { transient, retryAfter, stop });
+  }
+
   async function driveFetch(url, options = {}, config = settings) {
     if (!driveConfigured(config)) throw new Error('Open Settings and enter the Drive API key and folder ID.');
     const target = new URL(url);
@@ -390,9 +421,9 @@
     } catch (_) {
       // Do not expose a credential-bearing request URL in the UI or diagnostics.
       options.signal?.throwIfAborted();
-      throw new Error('Google Drive could not be reached. Saved downloads were kept.');
+      throw transferError('Drive network error or timeout.', { transient: true });
     }
-    if (!res.ok) throw new Error('Drive request failed (' + res.status + '). Check the API key and folder sharing in Settings.');
+    if (!res.ok) throw await driveResponseError(res);
     return res;
   }
 
@@ -409,7 +440,7 @@
       const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=${fields}&pageSize=1000&orderBy=name${page}`;
       let json;
       try { json = await (await driveFetch(url, {}, config)).json(); }
-      catch (_) { throw new Error('Drive listing could not be verified. Existing songs were kept. Check the API key and folder sharing.'); }
+      catch (error) { throw error.transfer ? error : new Error('Drive listing could not be verified. Existing songs were kept.'); }
       if (json?.incompleteSearch || !Array.isArray(json?.files) ||
           json.files.some(file => !file || typeof file.id !== 'string' || !file.id.trim() || typeof file.name !== 'string' || !file.name.trim() ||
             typeof file.mimeType !== 'string' || !file.mimeType.trim() ||
@@ -574,15 +605,9 @@
       saveLibrary();
       rebuildOfflineState();
       render();
-      // Download new or changed files from the same verified listing.
-      if (incoming.length) {
-        await downloadTracksNow(library.filter(track => incomingIds.has(track.id)),
-          'Drive updated. Saved songs are available offline.', automatic, mayContinue);
-      } else {
-        setStatus('Google Drive connected', statusDetail());
-        showProgress('Drive folder is empty. Library synchronized.');
-        setTimeout(() => showProgress(''), 2500);
-      }
+      // Sync only the catalog. Offline transfers require an explicit download action.
+      setStatus('Google Drive connected', statusDetail());
+      showProgress('');
       if (removalFailed) {
         showProgress('');
         setStatus('Drive update incomplete', 'Some deleted songs could not be removed from this device. Refresh to retry.');
@@ -609,32 +634,37 @@
     return parsed;
   }
 
-  async function downloadTrack(track, quiet = false) {
-    if (offlineIds.has(track.id)) return;
-    if (!navigator.onLine) throw new Error('Connect to the internet to download songs.');
-    if (!driveConfigured()) throw new Error('Open Settings and enter the Drive API key and folder ID.');
-    if (!quiet) showProgress(`Downloading ${displayTitle(track)}…`);
-
-    const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(track.id)}?alt=media`;
-    const config = settings;
-    const response = await driveFetch(url, {}, config);
-    const audioValue = await responseToAudioValue(response);
-    if (settings !== config) throw new Error('Drive setup changed. Saved downloads were kept.');
-    const actualSize = audioValueSize(audioValue);
-    const expectedSize = Number(track.size || 0);
-    if (actualSize <= 0 || (expectedSize > 0 && actualSize !== expectedSize)) {
-      throw new Error(`Download verification failed for ${displayTitle(track)}. The existing offline copy was kept.`);
+  function checkDownloadConfig(config) {
+    if (settings !== config || loadSettings().folderId !== config.folderId) {
+      throw transferError('Drive setup changed. Refresh the library first.', { stop: true });
     }
+  }
 
-    await audioPut({ id: track.id, blob: audioValue, modifiedTime: track.modifiedTime || null });
-    offlineIds.add(track.id);
-    offlineBytes += actualSize;
-    await applyEmbeddedMetadata(track, audioValue, false);
-    render();
-
-    if (!quiet) {
-      showProgress(`${displayTitle(track)} is available offline.`);
-      setTimeout(() => showProgress(''), 1800);
+  async function downloadTrack(track, config) {
+    const url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(track.id) + '?alt=media';
+    for (let attempt = 0; ; attempt++) {
+      checkDownloadConfig(config);
+      if (!navigator.onLine) throw transferError('Device is offline.', { stop: true });
+      try {
+        const response = await driveFetch(url, {}, config);
+        let value;
+        try { value = await responseToAudioValue(response); }
+        catch { throw transferError('Audio transfer interrupted.', { transient: true }); }
+        const actual = audioValueSize(value);
+        const expected = Number(track.size || 0);
+        if (actual <= 0 || (expected > 0 && actual !== expected)) {
+          throw transferError('Audio size mismatch (' + actual + ' of ' + expected + ' bytes).', { transient: true });
+        }
+        return value;
+      } catch (error) {
+        if (!error.transient) throw error;
+        if (attempt >= 2 || error.retryAfter > 10000 || !navigator.onLine) {
+          throw transferError(error.message + (error.retryAfter > 10000 ? ' Drive requested a longer wait.' : ''), { stop: true });
+        }
+        const delay = Math.max(error.retryAfter || 0, 1000 * 2 ** attempt + Math.random() * 500);
+        showProgress('Retry ' + (attempt + 1) + '/2 · ' + error.message);
+        await new Promise(resolve => setTimeout(resolve, delay));
+      }
     }
   }
 
@@ -651,11 +681,22 @@
     return runDataOperation(async () => {
       await reconcileOfflineIndex();
       return downloadTracksNow(tracks, doneMessage);
-    }).catch(error => setStatus('Drive download incomplete', error.message));
+    }).catch(() => {
+      const message = 'Local library or audio index unavailable. Check Settings → Storage.';
+      setStatus('Drive download incomplete', message);
+      alert(message);
+    });
   }
 
-  async function downloadTracksNow(tracks, doneMessage, automatic = false, mayContinue = () => true) {
-    const todo = tracks.filter(track => !offlineIds.has(track.id));
+  async function downloadTracksNow(tracks, doneMessage) {
+    const config = settings;
+    const bound = localStorage.getItem('musicPwaLibraryFolder');
+    if (bound && bound !== config.folderId) {
+      setStatus('Confirm Drive folder', 'Tap Refresh to review the folder change.');
+      return;
+    }
+    const requested = new Set(tracks.map(track => track.id));
+    const todo = library.filter(track => requested.has(track.id) && !offlineIds.has(track.id));
     if (!todo.length) {
       setStatus('Google Drive connected', statusDetail());
       showProgress('Everything in this view is already downloaded.');
@@ -670,23 +711,49 @@
       try { await navigator.storage.persist(); } catch {}
     }
 
-    try {
-      const failures = [];
-      for (let i = 0; i < todo.length; i++) {
-        if (!mayContinue()) { showProgress(''); return; }
-        if (!library.some(track => track.id === todo[i].id)) continue;
-        showProgress(`Downloading ${i + 1} of ${todo.length}: ${displayTitle(todo[i])}`);
-        try { await downloadTrack(todo[i], true); } catch (error) { failures.push(error); }
+    let saved = 0, failed = 0, warnings = 0, consecutive = 0;
+    let first = '', last = '';
+    for (let i = 0; i < todo.length; i++) {
+      const track = todo[i];
+      showProgress('Downloading ' + (i + 1) + ' of ' + todo.length + ': ' + displayTitle(track));
+      let value;
+      try {
+        value = await downloadTrack(track, config);
+        checkDownloadConfig(config);
+        try { await audioPut({ id: track.id, blob: value, modifiedTime: track.modifiedTime || null }); }
+        catch (error) {
+          throw transferError(error.name === 'QuotaExceededError' ? 'Device storage quota exceeded.' :
+            'Local audio database write failed.', { stop: true });
+        }
+      } catch (error) {
+        failed++;
+        const detail = error.transfer ? error.message : 'Unexpected audio processing failure.';
+        if (!first) first = detail;
+        consecutive = last === detail ? consecutive + 1 : 1;
+        last = detail;
+        if (!error.transfer || error.stop || consecutive >= 3) break;
+        continue;
       }
-      if (failures.length) throw new Error(`${failures.length} song(s) could not download. Saved downloads were kept. Try Refresh again.`);
-      setStatus('Google Drive connected', statusDetail());
-      showProgress(doneMessage || `Offline ready: ${offlineIds.size} songs • ${bytes(offlineBytes)}.`);
-      setTimeout(() => showProgress(''), 2500);
-    } catch (error) {
-      showProgress('');
-      setStatus('Drive download incomplete', error.message);
-      if (!automatic) alert(error.message);
+      consecutive = 0;
+      offlineIds.add(track.id);
+      offlineBytes += audioValueSize(value);
+      saved++;
+      // A tag failure does not undo a committed audio write.
+      try { await applyEmbeddedMetadata(track, value, false); } catch { warnings++; }
+      render();
     }
+    const warning = warnings ? ' Tags unavailable for ' + warnings + ' saved song(s).' : '';
+    if (failed) {
+      const detail = last + (first !== last ? ' First error: ' + first : '');
+      const summary = saved + ' saved, ' + failed + ' failed, ' + (todo.length - saved - failed) + ' untried.';
+      showProgress('');
+      setStatus('Drive download incomplete', detail);
+      alert('Drive download incomplete\n' + detail + '\n' + summary + ' Saved audio kept.' + warning);
+      return;
+    }
+    setStatus('Google Drive connected', statusDetail());
+    showProgress(doneMessage + warning);
+    setTimeout(() => showProgress(''), 2500);
   }
 
   async function downloadAll() {
